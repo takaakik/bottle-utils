@@ -76,7 +76,7 @@ def no_cache(func):
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         resp = func(*args, **kwargs)
-        response.headers[b'Cache-Control'] = b'private, no-cache'
+        response.headers['Cache-Control'] = 'private, no-cache'
         return resp
     return wrapper
 
