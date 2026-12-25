@@ -8,10 +8,7 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
-try:
-    from unittest import mock
-except ImportError:
-    import mock
+from unittest import mock
 
 import bottle_utils.lazy as mod
 from bottle_utils.common import unicode
@@ -19,7 +16,7 @@ from bottle_utils.common import unicode
 
 def get_lazy(*args, **kwargs):
     fn = mock.Mock()
-    fn.__name__ = str('foo')
+    fn.__name__ = 'foo'
     lazy = mod.Lazy(fn, *args, **kwargs)
     assert fn.call_count == 0, "Fresh lazy object, should not have eval'd"
     return fn, lazy
@@ -154,7 +151,7 @@ def test_caching():
 def test_decorator():
     """ Calling the lazy object will call function's return value """
     fn = mock.Mock()
-    fn.__name__ = str('foo')
+    fn.__name__ = 'foo'
     lazy_fn = mod.lazy(fn)
     val = lazy_fn()
     assert fn.called == False, "Should not be called before value is accessed"
@@ -164,9 +161,9 @@ def test_decorator():
 def test_caching_vs_noncaching():
     """ Testing use of different Lazy classes """
     fn1 = mock.Mock()
-    fn1.__name__ = str('foo')
+    fn1.__name__ = 'foo'
     fn2 = mock.Mock()
-    fn2.__name__ = str('bar')
+    fn2.__name__ = 'bar'
     lazy_fn = mod.lazy(fn1)
     lazy_caching_fn = mod.caching_lazy(fn2)
     val1 = lazy_fn()
@@ -185,7 +182,7 @@ def test_caching_vs_noncaching():
 
 def test_decorator_with_args():
     fn = mock.Mock()
-    fn.__name__ = str('foo')
+    fn.__name__ = 'foo'
     fn.return_value = 'foo'
     lazy_fn = mod.lazy(fn)
     lazy_fn(1, 2, 3)._eval()
@@ -194,7 +191,7 @@ def test_decorator_with_args():
 
 def test_decorator_with_kwargs():
     fn = mock.Mock()
-    fn.__name__ = str('foo')
+    fn.__name__ = 'foo'
     fn.return_value = 'foo'
     lazy_fn = mod.lazy(fn)
     lazy_fn(1, 2, foo=3)._eval()
@@ -203,7 +200,7 @@ def test_decorator_with_kwargs():
 
 def test_lazy_class():
     fn = mock.Mock()
-    fn.__name__ = str('foo')
+    fn.__name__ = 'foo'
     fn.return_value = 1  # int
     lazy_fn = mod.lazy(fn)
     lazy_obj = lazy_fn()
@@ -214,7 +211,7 @@ def test_lazy_class():
 
 def test_interpolation():
     fn = mock.Mock()
-    fn.__name__ = str('foo')
+    fn.__name__ = 'foo'
     fn.return_value = 'foo %s'
     lazy_fn = mod.lazy(fn)
     assert lazy_fn() % 'bar' == 'foo bar'
@@ -222,7 +219,7 @@ def test_interpolation():
 
 def test_hash():
     fn = mock.Mock()
-    fn.__name__ = str('foo')
+    fn.__name__ = 'foo'
     fn.return_value = 'foo'
     lazy_fn = mod.lazy(fn)
     lazy_obj = lazy_fn()
@@ -231,7 +228,7 @@ def test_hash():
 
 def test_subscript():
     fn = mock.Mock()
-    fn.__name__ = str('foo')
+    fn.__name__ = 'foo'
     fn.return_value = 'foo'
     lazy_fn = mod.lazy(fn)
     lazy_obj = lazy_fn()
@@ -240,7 +237,7 @@ def test_subscript():
 
 def test_methods():
     fn = mock.Mock()
-    fn.__name__ = str('foo')
+    fn.__name__ = 'foo'
     fn.return_value = 'foobar'
     lazy_fn = mod.lazy(fn)
     lazy_obj = lazy_fn()

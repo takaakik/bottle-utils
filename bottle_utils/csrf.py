@@ -96,8 +96,8 @@ def csrf_token(func):
         else:
             generate_csrf_token()
         # Pages with CSRF tokens should not be cached
-        response.headers[str('Cache-Control')] = ('no-cache, max-age=0, '
-                                                  'must-revalidate, no-store')
+        response.headers['Cache-Control'] = ('no-cache, max-age=0, '
+                                             'must-revalidate, no-store')
         return func(*args, **kwargs)
     return wrapper
 

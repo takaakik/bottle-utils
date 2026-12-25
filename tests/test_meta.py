@@ -8,7 +8,7 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
-import mock
+from unittest import mock
 
 import bottle_utils.meta as mod
 

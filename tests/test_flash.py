@@ -11,10 +11,7 @@ Licensed under BSD license. See ``LICENSE`` file in the source directory.
 import bottle
 from webtest import TestApp
 
-try:
-    from unittest import mock
-except ImportError:
-    import mock
+from unittest import mock
 
 from bottle_utils.flash import *
 
@@ -36,7 +33,7 @@ def test_get_message(request, response):
 @mock.patch(MOD + 'request')
 def test_set_message(request, response):
     set_message('foo')
-    response.set_cookie.assert_called_once_with(MESSAGE_KEY, str('foo'),
+    response.set_cookie.assert_called_once_with(MESSAGE_KEY, 'foo',
                                                 path=ROOT, secret=SECRET)
     assert request._message == 'foo'
 
@@ -46,10 +43,10 @@ def test_set_message(request, response):
 @mock.patch(MOD + 'request')
 def test_plugin(request, response, get_message):
     fn = mock.Mock()
-    fn.__name__ = str('foo')
+    fn.__name__ = 'foo'
     wrapped = message_plugin(fn)
     ret = wrapped()
-    request.get_cookie.assert_called_once_with(MESSAGE_KEY, str(),
+    request.get_cookie.assert_called_once_with(MESSAGE_KEY, '',
                                                secret=SECRET)
     cookie = request.get_cookie.return_value
     assert request._message == cookie

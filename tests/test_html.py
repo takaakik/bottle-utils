@@ -10,13 +10,10 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
-import mock
+from unittest import mock
 import pytest
 
-try:
-    import urlparse
-except ImportError:
-    import urllib.parse as urlparse
+import urllib.parse as urlparse
 
 import bottle_utils.html as mod
 

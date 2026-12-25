@@ -5,7 +5,7 @@ from bottle import request, response
 from .lazy import lazy
 
 
-MESSAGE_KEY = str('_flash')
+MESSAGE_KEY = '_flash'
 ROOT = '/'
 
 # This is not to keep cookie content secret, it's to allow UTF8 cookies
@@ -50,7 +50,7 @@ def message_plugin(func):
     """
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
-        cookie = request.get_cookie(MESSAGE_KEY, str(), secret=SECRET)
+        cookie = request.get_cookie(MESSAGE_KEY, '', secret=SECRET)
         request._message = cookie
         request.message = get_message()
         response.flash = set_message

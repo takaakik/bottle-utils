@@ -60,7 +60,7 @@ def roca_view(full, partial, **defaults):
                 # of the elements that were not returned as part of the
                 # response to the AJAX request.
                 # (see http://stackoverflow.com/a/11393281)
-                response.headers[str('Cache-Control')] = str('no-store')
+                response.headers['Cache-Control'] = 'no-store'
             else:
                 tpl_name = full
             result = func(*args, **kwargs)

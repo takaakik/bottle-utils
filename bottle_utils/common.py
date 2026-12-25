@@ -1,8 +1,5 @@
 import sys
-try:
-    from urllib.parse import quote
-except ImportError:
-    from urllib import quote
+from urllib.parse import quote
 
 from bottle import request, html_escape
 
@@ -116,7 +113,7 @@ def full_url(path='/'):
 def urlquote(s):
     """
     Quote (URL-encode) a string with Unicode support. This is a simple wrapper
-    for ``urllib.quote`` (or ``urllib.parse.quote``) that converts the input to
+    for ``urllib.parse.quote`` that converts the input to
     UTF-8-encoded bytestring before quoting.
     """
     s = to_bytes(s)

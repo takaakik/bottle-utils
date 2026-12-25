@@ -8,10 +8,7 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
-try:
-    from unittest import mock
-except ImportError:
-    import mock
+from unittest import mock
 
 import bottle
 import bottle_utils.ajax as mod
@@ -21,7 +18,7 @@ MOD = 'bottle_utils.ajax.'
 
 def mock_handler(**kwargs):
     handler = mock.Mock()
-    handler.__name__ = str('handler')
+    handler.__name__ = 'handler'
     handler.return_value = kwargs
     return handler
 

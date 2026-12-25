@@ -8,10 +8,7 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
-try:
-    from unittest import mock
-except ImportError:
-    import mock
+from unittest import mock
 
 import bottle
 from webtest import TestApp
@@ -91,7 +88,7 @@ def test_new_csrf_token(request, response, generate_csrf_token, get_conf):
     get_conf.return_value = ('foo', 'bar', '/foo/bar', 200)
     request.get_cookie.return_value = None
     handler = mock.Mock()
-    handler.__name__ = str('foo')
+    handler.__name__ = 'foo'
     handler = csrf_token(handler)
     handler()
     assert generate_csrf_token.called
@@ -105,7 +102,7 @@ def test_old_csrf_token(request, response, generate_csrf_token, get_conf):
     get_conf.return_value = MOCK_CONF
     request.get_cookie.return_value = b'abc'
     handler = mock.Mock()
-    handler.__name__ = str('foo')
+    handler.__name__ = 'foo'
     handler = csrf_token(handler)
     handler()
     assert not generate_csrf_token.called
@@ -123,7 +120,7 @@ def test_cache_header(request, response, generate_csrf_token, get_conf):
     get_conf.return_value = MOCK_CONF
     response.headers = {}
     handler = mock.Mock()
-    handler.__name__ = str('foo')
+    handler.__name__ = 'foo'
     handler = csrf_token(handler)
     handler()
     assert 'Cache-Control' in response.headers
@@ -139,7 +136,7 @@ def test_protect_no_token(abort, request, get_conf):
     request.get_cookie.return_value = None
     abort.side_effect = bottle.HTTPResponse
     handler = mock.Mock()
-    handler.__name__ = str('foo')
+    handler.__name__ = 'foo'
     handler = csrf_protect(handler)
     try:
         handler()
@@ -159,7 +156,7 @@ def test_protect_no_form_token(abort, request, response, get_conf):
     request.forms.get.return_value = None
     abort.side_effect = bottle.HTTPResponse
     handler = mock.Mock()
-    handler.__name__ = str('foo')
+    handler.__name__ = 'foo'
     handler = csrf_protect(handler)
     try:
         handler()
@@ -182,7 +179,7 @@ def test_protect_token_mismatch(abort, request, response, get_conf):
     request.forms.get.return_value = b'abd'
     abort.side_effect = bottle.HTTPResponse
     handler = mock.Mock()
-    handler.__name__ = str('foo')
+    handler.__name__ = 'foo'
     handler = csrf_protect(handler)
     try:
         handler()
@@ -203,7 +200,7 @@ def test_protect_good_token(request, generate_csrf_token, get_conf):
     request.get_cookie.return_value = b'abc'
     request.forms.get.return_value = b'abc'
     func = mock.Mock()
-    func.__name__ = str('foo')
+    func.__name__ = 'foo'
     handler = csrf_protect(func)
     handler()
     assert generate_csrf_token.called

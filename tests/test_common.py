@@ -7,10 +7,7 @@ Bottle Utils
 All rights reserved
 """
 
-try:
-    from unittest import mock
-except ImportError:
-    import mock
+from unittest import mock
 
 import bottle_utils.common as mod
 

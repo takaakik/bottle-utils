@@ -2,10 +2,7 @@
 
 import functools
 
-try:
-    from urllib import quote, unquote
-except ImportError:
-    from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote
 
 from decimal import Decimal
 from dateutil.parser import parse
