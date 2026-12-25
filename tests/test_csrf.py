@@ -10,8 +10,6 @@ Licensed under BSD license. See ``LICENSE`` file in the source directory.
 
 from __future__ import unicode_literals
 
-import sys
-
 try:
     from unittest import mock
 except ImportError:
@@ -22,10 +20,8 @@ from webtest import TestApp
 
 from bottle_utils.csrf import *
 
-PY2 = sys.version_info.major == 2
-
 MOD = 'bottle_utils.csrf.'
-MOCK_CONF = ('foo', 'bar', b'/foo/bar', 200)
+MOCK_CONF = ('foo', 'bar', '/foo/bar', 200)
 
 
 @mock.patch(MOD + 'request')
@@ -39,7 +35,7 @@ def test_getting_config(request):
     secret, name, path, expires = get_conf()
     assert secret == 'foo'
     assert name == 'bar'
-    assert path == b'/foo/bar'
+    assert path == '/foo/bar'
     assert expires == 200
 
 
@@ -49,7 +45,7 @@ def test_getting_defaults(request):
     secret, name, path, expires = get_conf()
     assert secret == 'foo'
     assert name == '_csrf_token'
-    assert path == b'/'
+    assert path == '/'
     assert expires == 600
 
 
@@ -84,7 +80,7 @@ def test_generate_token(request, response, os, hashlib, get_conf):
     hashlib.sha256.return_value.hexdigest.return_value = 'abc'
     generate_csrf_token()
     response.set_cookie.assert_called_once_with('bar', 'abc',
-                                                path=b'/foo/bar',
+                                                path='/foo/bar',
                                                 secret='foo', max_age=200)
     assert request.csrf_token == 'abc'
 
@@ -94,7 +90,7 @@ def test_generate_token(request, response, os, hashlib, get_conf):
 @mock.patch(MOD + 'response')
 @mock.patch(MOD + 'request')
 def test_new_csrf_token(request, response, generate_csrf_token, get_conf):
-    get_conf.return_value = ('foo', 'bar', b'/foo/bar', 200)
+    get_conf.return_value = ('foo', 'bar', '/foo/bar', 200)
     request.get_cookie.return_value = None
     handler = mock.Mock()
     handler.__name__ = str('foo')
@@ -236,17 +232,37 @@ def test_csrf_token():
     res = test_app.get('/csrf_token')
     assert '_csrf_token' in test_app.cookies
     token = test_app.cookies['_csrf_token']
-    if PY2:
-        res = res.form.submit()
-    else:
-        # We need to manually set the cookie because WebTest doesn't do it for
-        # us...
-        form_token = res.form['_csrf_token'].value
-        res = test_app.post(
-            '/csrf_token', {'_csrf_token': form_token},
-            headers=(('Cookie', '_csrf_token=%s;' % token),))
+    assert 'Path=/' in res.headers['Set-Cookie'].split('; ')
+    res = res.form.submit()
     assert res.status == '200 OK'
     assert res.text == 'success'
     # New token is set
     assert test_app.cookies['_csrf_token'] != token
 
+
+
+def test_csrf_subdirectory_cookie():
+    app = bottle.Bottle()
+    app.config.update({'csrf.secret': 'foo', 'csrf.path': '/sub'})
+
+    @app.get('/sub/form')
+    @csrf_token
+    def form():
+        return request.csrf_token
+
+    @app.post('/sub/submit')
+    @app.post('/outside')
+    @csrf_protect
+    def submit():
+        return 'success'
+
+    client = TestApp(app)
+    res = client.get('/sub/form')
+    assert 'Path=/sub' in res.headers['Set-Cookie'].split('; ')
+    assert client.get('/sub/form').text == res.text
+    data = {CSRF_TOKEN: res.text}
+    client.post('/outside', data, status=403)
+    accepted = client.post('/sub/submit', data)
+    assert accepted.text == 'success'
+    assert 'Path=/sub' in accepted.headers['Set-Cookie'].split('; ')
+    client.post('/sub/submit', data, status=403)

@@ -11,7 +11,7 @@ from .common import PY2
 
 
 MESSAGE_KEY = str('_flash')
-ROOT = b'/'
+ROOT = '/'
 
 # This is not to keep cookie content secret, it's to allow UTF8 cookies
 SECRET = 'flash'

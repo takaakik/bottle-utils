@@ -12,6 +12,9 @@ from __future__ import unicode_literals
 
 import sys
 
+import bottle
+from webtest import TestApp
+
 try:
     from unittest import mock
 except ImportError:
@@ -75,11 +78,35 @@ def test_getting_empty_message():
 
 def test_setting_and_getting_message():
     res = test_app.post('/message')
-    if PY2:
-        res = test_app.get('/message')
-    else:
-        msg = test_app.cookies['_flash']
-        res = test_app.get(
-            '/message', headers=(('Cookie', '_flash=%s;' % msg),))
+    assert 'Path=/' in res.headers['Set-Cookie'].split('; ')
+    res = test_app.get('/message')
     assert res.ubody == 'Come on!'
+    assert 'Path=/' in res.headers['Set-Cookie'].split('; ')
+    assert test_app.get('/message').ubody == ''
 
+
+@mock.patch(MOD + 'ROOT', '/sub')
+def test_flash_subdirectory_cookie():
+    app = bottle.Bottle()
+    app.install(message_plugin)
+
+    @app.post('/sub/set')
+    def send():
+        bottle.response.flash('Hello')
+
+    @app.get('/outside')
+    def outside():
+        assert MESSAGE_KEY not in bottle.request.cookies
+
+    @app.get('/sub/read')
+    def read():
+        return str(bottle.request.message)
+
+    client = TestApp(app)
+    res = client.post('/sub/set')
+    assert 'Path=/sub' in res.headers['Set-Cookie'].split('; ')
+    client.get('/outside')
+    res = client.get('/sub/read')
+    assert res.text == 'Hello'
+    assert 'Path=/sub' in res.headers['Set-Cookie'].split('; ')
+    assert client.get('/sub/read').text == ''

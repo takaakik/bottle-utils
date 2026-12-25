@@ -26,7 +26,7 @@ def get_conf():
     conf = request.app.config
     csrf_secret = conf['csrf.secret']
     csrf_token_name = str(conf.get('csrf.token_name', CSRF_TOKEN))
-    csrf_path = conf.get('csrf.path', ROOT).encode(ENCODING)
+    csrf_path = to_unicode(conf.get('csrf.path', ROOT), ENCODING)
     try:
         cookie_expires = int(conf.get('csrf.expires', EXPIRES))
     except ValueError:
