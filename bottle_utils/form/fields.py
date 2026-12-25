@@ -150,6 +150,7 @@ class Field(Ordered, ErrorMixin):
         property to ``True``.
         """
         self.value = value
+        self.processed_value = value
         self.is_value_bound = True
 
     def is_valid(self):

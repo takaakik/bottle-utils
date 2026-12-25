@@ -39,6 +39,8 @@ def set_message(msg):
     if PY2:
         msg = msg.encode('utf8')
     response.set_cookie(MESSAGE_KEY, msg, path=ROOT, secret=SECRET)
+    if hasattr(request, '_message'):
+        del request._message
     request._message = msg
 
 
