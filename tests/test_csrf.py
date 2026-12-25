@@ -83,7 +83,7 @@ def test_generate_token(request, response, os, hashlib, get_conf):
     get_conf.return_value = MOCK_CONF
     hashlib.sha256.return_value.hexdigest.return_value = 'abc'
     generate_csrf_token()
-    response.set_cookie.assert_called_once_with('bar', b'abc',
+    response.set_cookie.assert_called_once_with('bar', 'abc',
                                                 path=b'/foo/bar',
                                                 secret='foo', max_age=200)
     assert request.csrf_token == 'abc'
@@ -116,7 +116,7 @@ def test_old_csrf_token(request, response, generate_csrf_token, get_conf):
     handler()
     assert not generate_csrf_token.called
     assert request.csrf_token == 'abc'
-    response.set_cookie.assert_called_once_with(mock.ANY, b'abc',
+    response.set_cookie.assert_called_once_with(mock.ANY, 'abc',
                                                 path=mock.ANY,
                                                 secret=mock.ANY,
                                                 max_age=mock.ANY)
