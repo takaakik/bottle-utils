@@ -1,5 +1,3 @@
-from __future__ import unicode_literals
-
 import functools
 
 from bottle import request, abort, template, DictMixin, response

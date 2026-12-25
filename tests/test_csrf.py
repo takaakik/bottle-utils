@@ -8,8 +8,6 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
-from __future__ import unicode_literals
-
 try:
     from unittest import mock
 except ImportError:

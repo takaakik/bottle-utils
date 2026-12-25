@@ -5,8 +5,6 @@
 .. moduleauthor:: Outernet Inc <hello@outernet.is>
 """
 
-from __future__ import unicode_literals
-
 import os
 import time
 import functools

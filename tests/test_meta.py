@@ -8,15 +8,10 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
-from __future__ import unicode_literals
-
-import sys
-
 import mock
 
 import bottle_utils.meta as mod
 
-PY2 = sys.version_info.major == 2
 MOD = 'bottle_utils.meta.'
 
 

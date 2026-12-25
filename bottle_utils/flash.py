@@ -1,13 +1,8 @@
-from __future__ import unicode_literals
-
-import sys
 import functools
 
 from bottle import request, response
 
 from .lazy import lazy
-
-from .common import PY2
 
 
 MESSAGE_KEY = str('_flash')
@@ -33,11 +28,7 @@ def set_message(msg):
     Sets a message and makes it available via ``request`` object. This function
     sets the message cookie and assigns the message to the
     ``bottle.request._message`` attribute.
-
-    In Python 2.x, the message is UTF-8 encoded.
     """
-    if PY2:
-        msg = msg.encode('utf8')
     response.set_cookie(MESSAGE_KEY, msg, path=ROOT, secret=SECRET)
     if hasattr(request, '_message'):
         del request._message
@@ -60,10 +51,7 @@ def message_plugin(func):
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         cookie = request.get_cookie(MESSAGE_KEY, str(), secret=SECRET)
-        if PY2:
-            request._message = cookie.decode('utf8')
-        else:
-            request._message = cookie
+        request._message = cookie
         request.message = get_message()
         response.flash = set_message
         return func(*args, **kwargs)

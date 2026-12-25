@@ -8,9 +8,6 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
-from __future__ import unicode_literals
-
-import sys
 try:
     from unittest import mock
 except ImportError:
@@ -18,8 +15,6 @@ except ImportError:
 
 import bottle_utils.lazy as mod
 from bottle_utils.common import unicode
-
-PY2 = sys.version_info.major == 2
 
 
 def get_lazy(*args, **kwargs):
@@ -118,7 +113,6 @@ def test_formatted():
 
 def test_boolean_coercion():
     """ Boolean coercion should work lazily """
-    # FIXME: This fails under Py2.7
     fn, lazy = get_lazy()
     bool(lazy)
     fn.assert_called_once_with()
@@ -215,10 +209,7 @@ def test_lazy_class():
     lazy_obj = lazy_fn()
     assert isinstance(lazy_obj, int)
     fn.return_value = 'str'  # str
-    if PY2:
-        assert isinstance(lazy_obj, unicode)
-    else:
-        assert isinstance(lazy_obj, str)
+    assert isinstance(lazy_obj, str)
 
 
 def test_interpolation():

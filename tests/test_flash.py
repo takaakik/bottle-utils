@@ -8,10 +8,6 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
-from __future__ import unicode_literals
-
-import sys
-
 import bottle
 from webtest import TestApp
 
@@ -22,7 +18,6 @@ except ImportError:
 
 from bottle_utils.flash import *
 
-PY2 = sys.version_info.major == 2
 MOD = 'bottle_utils.flash.'
 FAKE_DECOR = lambda fn: fn
 
@@ -57,10 +52,7 @@ def test_plugin(request, response, get_message):
     request.get_cookie.assert_called_once_with(MESSAGE_KEY, str(),
                                                secret=SECRET)
     cookie = request.get_cookie.return_value
-    if PY2:
-        assert request._message == cookie.decode.return_value
-    else:
-        assert request._message == cookie
+    assert request._message == cookie
     assert request.message == get_message.return_value
     assert response.flash == set_message
     assert ret == fn.return_value

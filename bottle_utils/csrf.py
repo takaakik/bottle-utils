@@ -1,5 +1,3 @@
-from __future__ import unicode_literals
-
 import os
 import hashlib
 import functools
@@ -158,8 +156,4 @@ def csrf_tag():
     """
     _, token_name, _, _ = get_conf()
     token = request.csrf_token
-    try:
-        token_name = token_name.decode('utf8')
-    except AttributeError:
-        pass
     return HIDDEN(token_name, token)

@@ -1,5 +1,3 @@
-from __future__ import unicode_literals
-
 try:
     from http.cookiejar import CookieJar
 except ImportError:

@@ -5,8 +5,6 @@
 .. moduleauthor:: Outernet Inc <hello@outernet.is>
 """
 
-from __future__ import unicode_literals
-
 from .common import attr_escape, html_escape, full_url
 
 
