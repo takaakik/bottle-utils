@@ -11,7 +11,6 @@ Licensed under BSD license. See ``LICENSE`` file in the source directory.
 from unittest import mock
 
 import bottle_utils.lazy as mod
-from bottle_utils.common import unicode
 
 
 def get_lazy(*args, **kwargs):
@@ -86,7 +85,7 @@ def test_coercion_using_to_unicode():
     fn, lazy = get_lazy()
     fn.return_value = b'foo'
     try:
-        s = unicode(lazy)
+        s = str(lazy)
     except Exception as err:
         assert False, "Should not raise, but raised '%s'" % err
     assert s == 'foo'

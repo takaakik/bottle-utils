@@ -8,8 +8,7 @@ from decimal import Decimal
 from dateutil.parser import parse
 from bottle import request, MultiDict, _parse_qsl
 
-from .common import (to_bytes, to_unicode, attr_escape, html_escape,
-                     basestring, unicode)
+from .common import to_bytes, to_unicode, attr_escape, html_escape
 
 
 SIZES = 'KMGTP'
@@ -387,7 +386,7 @@ def tag(name, content='', nonclosing=False, **attrs):
     if nonclosing:
         content = ''
         close_tag = ''
-    if not isinstance(content, basestring):
+    if not isinstance(content, str):
         try:
             return ''.join(['%s%s%s' % (open_tag, to_unicode(c), close_tag)
                             for c in content])
@@ -516,10 +515,10 @@ def vcheckbox(name, value, values, default=False, **attrs):
             values = values.getall(name)
         except AttributeError:
             values = values.get(name, [])
-        if isinstance(values, basestring):
-            if unicode(value) == unicode(values):
+        if isinstance(values, str):
+            if str(value) == str(values):
                 attrs['checked'] = None
-        elif unicode(value) in [unicode(v) for v in values]:
+        elif str(value) in [str(v) for v in values]:
             attrs['checked'] = None
     elif default:
         if default:
@@ -567,7 +566,7 @@ def vselect(name, choices, values, empty=None, **attrs):
     value = values.get(name)
     options = []
     for val, label in choices:
-        if unicode(val) == unicode(value):
+        if str(val) == str(value):
             options.append(OPTION(label, value=val, selected=None))
         else:
             options.append(OPTION(label, value=val))
@@ -723,7 +722,7 @@ def to_qs(mapping):
     return request.path + '?' + '&'.join(qs)
 
 
-_to_qdict = lambda qs: QueryDict(qs) if isinstance(qs, basestring) else qs
+_to_qdict = lambda qs: QueryDict(qs) if isinstance(qs, str) else qs
 
 
 def add_qparam(qs=None, **params):

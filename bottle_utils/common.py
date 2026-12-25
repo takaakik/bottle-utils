@@ -1,4 +1,3 @@
-import sys
 from urllib.parse import quote
 
 from bottle import request, html_escape
@@ -19,19 +18,10 @@ HTML_ESCAPE_MAPPING = ESCAPE_MAPPING + (
     ('>', '&gt;'),
 )
 
-#: Whether Python version is 2.x
-PY2 = sys.version_info.major == 2
-
-#: Whether Python version is 3.x
-PY3 = sys.version_info.major == 3
-
-
-if PY3:
-    basestring = str
-    unicode = str
-if PY2:
-    unicode = unicode
-    basestring = basestring
+PY2 = False
+PY3 = True
+unicode = str
+basestring = str
 
 
 def to_unicode(v, encoding='utf8'):
@@ -44,12 +34,12 @@ def to_unicode(v, encoding='utf8'):
 
     The ``encoding`` argument is used to specify the encoding for bytestrings.
     """
-    if isinstance(v, unicode):
+    if isinstance(v, str):
         return v
     try:
         return v.decode(encoding)
     except (AttributeError, UnicodeEncodeError):
-        return unicode(v)
+        return str(v)
 
 
 def to_bytes(v, encoding='utf8'):
@@ -66,7 +56,7 @@ def to_bytes(v, encoding='utf8'):
     try:
         return v.encode(encoding, errors='ignore')
     except AttributeError:
-        return unicode(v).encode(encoding)
+        return str(v).encode(encoding)
 
 
 def attr_escape(attr):

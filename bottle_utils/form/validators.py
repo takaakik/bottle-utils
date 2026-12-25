@@ -1,7 +1,5 @@
 import dateutil.parser
 
-from bottle_utils.common import basestring
-
 try:
     from bottle_utils.i18n import lazy_gettext as _
 except ImportError:
@@ -75,7 +73,7 @@ class Required(Validator):
     }
 
     def validate(self, data):
-        if not data or isinstance(data, basestring) and not data.strip():
+        if not data or isinstance(data, str) and not data.strip():
             # Translator, represents empty field's value
             raise ValidationError('required', {'value': _('(empty)')})
 

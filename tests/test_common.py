@@ -15,6 +15,14 @@ import bottle_utils.common as mod
 MOD = 'bottle_utils.common.'
 
 
+def test_public_compatibility_names():
+    assert {'PY2', 'PY3', 'unicode', 'basestring'} <= set(mod.__all__)
+    assert mod.PY2 is False
+    assert mod.PY3 is True
+    assert mod.unicode is str
+    assert mod.basestring is str
+
+
 def test_to_unicode():
     assert mod.to_unicode(1) == '1'
     assert mod.to_unicode(b'foobar') == 'foobar'

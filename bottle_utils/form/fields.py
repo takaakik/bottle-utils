@@ -1,5 +1,3 @@
-from bottle_utils.common import basestring, unicode
-
 try:
     from bottle_utils.i18n import lazy_gettext as _
 except ImportError:
@@ -204,7 +202,7 @@ class StringField(Field):
     def parse(self, value):
         if value is None:
             return ''
-        return unicode(value)
+        return str(value)
 
 
 class PasswordField(StringField):
@@ -352,7 +350,7 @@ class BooleanField(Field):
         return self.parse(self.value)
 
     def parse(self, value):
-        if not value or isinstance(value, basestring):
+        if not value or isinstance(value, str):
             return self.expected_value == value
         # Bool values may be passed to it as initial values
         if isinstance(value, bool):
@@ -386,9 +384,9 @@ class SelectField(Field):
                                           **options)
 
     def parse(self, value):
-        chosen = unicode(value)
+        chosen = str(value)
         for (candidate, label) in self.choices:
-            if unicode(candidate) == chosen:
+            if str(candidate) == chosen:
                 return chosen if value is not None else value
 
         raise ValueError(_("This is not a valid choice."))
