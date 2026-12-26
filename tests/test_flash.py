@@ -8,7 +8,11 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
+import base64
+import hmac
+import pickle
 from inspect import signature
+from unittest.mock import patch
 
 import bottle
 import pytest
@@ -21,6 +25,7 @@ from bottle_utils.lazy import Lazy
 @pytest.fixture
 def app():
     app = bottle.Bottle()
+    app.config['flash.secret'] = 'test-key'
     app.install(flash.message_plugin)
 
     @app.post('/sub/set')
@@ -198,3 +203,108 @@ def test_template_escapes_message(app, client):
     save(client, '<b>café & 日本</b>')
     assert client.get('/sub/html').text == '<p>&lt;b&gt;café &amp; 日本&lt;/b&gt;</p>'
     assert flash.MESSAGE_KEY not in client.cookies
+
+
+def signed_value(payload, key=b'test-key'):
+    data = b'bottle_utils.flash\0v1\0_flash\0' + payload.encode('ascii')
+    digest = hmac.digest(key, data, 'sha256')
+    tag = base64.urlsafe_b64encode(digest).rstrip(b'=').decode('ascii')
+    return f'v1.{payload}.{tag}'
+
+
+@pytest.mark.parametrize('key', ['a', ' 日本 ', b' key ', b'\xff'])
+def test_signed_format(app, client, key):
+    app.config['flash.secret'] = key
+    save(client, 'Hello')
+    raw = key.encode() if isinstance(key, str) else key
+    assert client.cookies[flash.MESSAGE_KEY] == signed_value('SGVsbG8', raw)
+    with patch('hmac.compare_digest', wraps=hmac.compare_digest) as compare:
+        assert client.get('/sub/read').text == 'Hello'
+        compare.assert_called_once()
+
+
+def test_missing_secret(app, client):
+    del app.config['flash.secret']
+    app.config['catchall'] = False
+    with pytest.raises(KeyError, match='flash.secret'):
+        client.get('/sub/skip')
+
+
+@pytest.mark.parametrize('key', [
+    None, '', b'', ' \t', b'\n ', 0, 1, True, [], {}, bytearray(b'key'),
+    'sensitive\ud800',
+])
+def test_invalid_secret(app, client, key):
+    app.config['flash.secret'] = key
+    app.config['catchall'] = False
+    with pytest.raises(ValueError, match='flash.secret') as error:
+        client.get('/sub/skip')
+    assert 'sensitive' not in str(error.value)
+
+
+def test_no_cookie_needs_no_cleanup(client):
+    assert 'Set-Cookie' not in client.get('/sub/skip').headers
+
+
+def test_rotated_key(app, client):
+    save(client)
+    app.config['flash.secret'] = 'another-key'
+    assert client.get('/sub/read').text == ''
+    assert flash.MESSAGE_KEY not in client.cookies
+
+
+@pytest.mark.parametrize('value', [
+    '', 'invalid', '!dummy?legacy', 'v1.only', 'v1.a.b.c',
+    signed_value('QQ').replace('v1.', 'v2.'),
+    signed_value('QQ').replace('.QQ.', '.Qg.'),
+    signed_value('QQ')[:-1] + '!',
+    signed_value('A'), signed_value('QQ=='), signed_value('QR'),
+    signed_value('Q!'), signed_value('4L+A'), signed_value('4L/A'),
+    signed_value('_w'),
+    signed_value('A' * 3748),
+])
+def test_invalid_cookie(app, client, value):
+    @app.get('/inspect')
+    def inspect_message():
+        # Check cleanup without triggering Lazy's normal deletion.
+        return bottle.request._message
+
+    # Match the host-only domain used by the response cookie.
+    client.extra_environ['HTTP_HOST'] = 'localhost'
+    client.set_cookie(flash.MESSAGE_KEY, value)
+    assert flash.MESSAGE_KEY in client.cookies
+    with patch.object(pickle, 'loads', side_effect=AssertionError):
+        result = client.get('/inspect')
+    assert result.text == ''
+    assert 'Max-Age=-1' in result.headers['Set-Cookie']
+    assert flash.MESSAGE_KEY not in client.cookies
+
+
+def test_no_pickle(client):
+    with patch.object(pickle, 'loads', side_effect=AssertionError), \
+            patch.object(pickle, 'dumps', side_effect=AssertionError):
+        save(client)
+        assert client.get('/sub/read').text == 'Hello'
+    assert not hasattr(flash, 'SECRET')
+
+
+def test_maximum_size(client):
+    message = 'a' * 2810
+    save(client, message)
+    assert client.get('/sub/read').text == message
+
+
+@pytest.mark.parametrize('bad, error', [
+    (b'bytes', TypeError), (None, TypeError), (12, TypeError),
+    ('a' * 2811, ValueError), ('日' * 937, ValueError), ('\ud800', ValueError),
+], ids=['bytes', 'none', 'integer', 'oversize', 'unicode-size', 'surrogate'])
+def test_failed_save_preserves_message(app, client, bad, error):
+    @app.post('/replace')
+    def replace():
+        bottle.response.flash('keep')
+        with pytest.raises(error):
+            bottle.response.flash(bad)
+        assert bottle.request._message == 'keep'
+
+    client.post('/replace')
+    assert client.get('/sub/read').text == 'keep'

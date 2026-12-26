@@ -14,10 +14,24 @@ Unicode strings are fully supported.
 Basic usage
 -----------
 
-In order to make flash messaging available to your app, install the
-:py:func:`~bottle_utils.flash.message_plugin` plugin. ::
+Before upgrading, generate a separate secret for your application once,
+for example with ``secrets.token_hex(32)``. Store it securely and supply the
+same value to all workers. Configure ``flash.secret`` before installing
+:py:func:`~bottle_utils.flash.message_plugin` on your application::
 
-    bottle.install(message_plugin)
+    import os
+    import bottle
+    from bottle_utils.flash import message_plugin
+
+    app = bottle.default_app()
+    app.config['flash.secret'] = os.environ['FLASH_SECRET']
+    app.install(message_plugin)
+
+The plugin checks the key before handling each request. A missing key raises
+``KeyError``. A blank key or a value other than bytes or UTF-8 encodable text
+raises ``ValueError``. The old ``flash.SECRET`` constant has been removed.
+Upgrade all workers together. Pending messages in old cookies are discarded
+without deserialization.
 
 This makes ``bottle.request.message`` object and ``bottle.response.flash()``
 method available to all request handlers. To set a message, use
@@ -33,17 +47,20 @@ available to your template's context and simply output it in your template::
 How it works
 ------------
 
-When a message is set, it is stored in a cookie in the user's browser. The
-``bottle.request.message`` is a lazy object (see
-:py:class:`~bottle_utils.lazy.Lazy`), and **does not do anything until you
-actually use the message**. When you access the message object, it retrieves
-the text from the cookie and clears the cookie.
+Flash accepts only ``str`` messages. It encodes the UTF-8 text with URL-safe
+Base64 and signs the cookie with HMAC-SHA256. Signing does not encrypt the
+message. Keep sensitive information out of Flash cookies.
+
+The plugin verifies the cookie before the handler runs. Invalid cookies
+produce an empty message and are scheduled for deletion. For valid cookies,
+evaluating the :py:class:`~bottle_utils.lazy.Lazy` object schedules deletion.
+Even looking up ``request.message`` can trigger evaluation in Bottle.
 
 .. warning::
 
    There is no mechanism for automatically clearing messages if they are not
    consumed. Therefore, it is important to consume it at the very next step
-   user takes in your app. Otherwise, the message may appear on an unpexpected
+   user takes in your app. Otherwise, the message may appear on an unexpected
    page at unexpected time, taken out of context, and confuse the user.
 
 Functions and plugins
