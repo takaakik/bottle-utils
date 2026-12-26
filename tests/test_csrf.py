@@ -8,6 +8,7 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
+import re
 from http.cookies import SimpleCookie
 from unittest import mock
 
@@ -68,18 +69,29 @@ def test_expires_defaults_if_non_numeric(request):
 
 
 @mock.patch(MOD + 'get_conf')
-@mock.patch(MOD + 'hashlib')
-@mock.patch(MOD + 'os')
+@mock.patch(MOD + '_secrets.token_hex')
 @mock.patch(MOD + 'response')
 @mock.patch(MOD + 'request')
-def test_generate_token(request, response, os, hashlib, get_conf):
+def test_generate_token(request, response, token_hex, get_conf):
     get_conf.return_value = MOCK_CONF
-    hashlib.sha256.return_value.hexdigest.return_value = 'abc'
+    token_hex.return_value = 'abc'
     generate_csrf_token()
+    token_hex.assert_called_once_with(32)
     response.set_cookie.assert_called_once_with('bar', 'abc',
                                                 path='/foo/bar',
                                                 secret='foo', max_age=200)
     assert request.csrf_token == 'abc'
+
+
+@mock.patch(MOD + 'get_conf', return_value=MOCK_CONF)
+@mock.patch(MOD + 'response')
+@mock.patch(MOD + 'request')
+def test_generated_token_format(request, response, get_conf):
+    generate_csrf_token()
+    token = request.csrf_token
+    assert isinstance(token, str)
+    assert re.fullmatch(r'[0-9a-f]{64}', token)
+    assert response.set_cookie.call_args.args[1] == token
 
 
 @mock.patch(MOD + 'get_conf')
@@ -335,17 +347,21 @@ def test_redirect_keeps_rotated_cookie():
     assert res.follow().text != original
 
 
+@pytest.mark.parametrize('stored_type', ['bytes', 'str'])
 @pytest.mark.parametrize('reuse_on_get', [False, True])
-def test_signed_legacy_bytes_cookie(reuse_on_get):
+def test_signed_legacy_cookie(reuse_on_get, stored_type):
     client = csrf_client()
     token = 'a' * 64
 
     @client.app.get('/legacy')
     def legacy():
-        with pytest.warns(DeprecationWarning,
-                          match='Pickling of arbitrary objects into cookies is deprecated'):
-            response.set_cookie(CSRF_TOKEN, token.encode('ascii'),
-                                secret='test-secret', path='/')
+        if stored_type == 'bytes':
+            with pytest.warns(DeprecationWarning,
+                              match='Pickling of arbitrary objects into cookies is deprecated'):
+                response.set_cookie(CSRF_TOKEN, token.encode('ascii'),
+                                    secret='test-secret', path='/')
+        else:
+            response.set_cookie(CSRF_TOKEN, token, secret='test-secret', path='/')
         return 'ok'
 
     @client.app.get('/type')
@@ -353,7 +369,7 @@ def test_signed_legacy_bytes_cookie(reuse_on_get):
         return type(request.get_cookie(CSRF_TOKEN, secret='test-secret')).__name__
 
     client.get('/legacy')
-    assert client.get('/type').text == 'bytes'
+    assert client.get('/type').text == stored_type
     if reuse_on_get:
         assert client.get('/sub/form').text == token
         assert client.get('/type').text == 'str'

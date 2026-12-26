@@ -1,4 +1,7 @@
 Unreleased
+  - Generate CSRF tokens with secrets.token_hex(32). Keep the 64-character
+    lowercase hexadecimal format and accept existing signed cookies.
+    The csrf module no longer re-exports os or hashlib.
   - Fix CSRF cookie deletion on HTTP 403 when the form token is missing
     or mismatched. Submitting a stale form in another tab now clears the
     current cookie. Reload forms that share it before submitting again.

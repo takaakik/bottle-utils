@@ -1,6 +1,5 @@
-import os
-import hashlib
 import functools
+import secrets as _secrets
 
 from bottle import request, response, abort
 from bottle import HTTPError as _HTTPError
@@ -40,16 +39,11 @@ def generate_csrf_token():
 
     It is generally not necessary to use this function directly.
 
-    .. warning::
-
-       This function uses ``os.urandom()`` call to obtain 8 random bytes when
-       generating the token. It is possible to deplete the randomness pool and
-       make the random token predictable.
+    ``secrets.token_hex(32)`` encodes 32 random bytes from the operating
+    system as a string of 64 lowercase hexadecimal characters.
     """
     secret, token_name, path, expires = get_conf()
-    sha256 = hashlib.sha256()
-    sha256.update(os.urandom(8))
-    token = sha256.hexdigest()
+    token = _secrets.token_hex(32)
     response.set_cookie(token_name, token, path=path,
                         secret=secret, max_age=expires)
     request.csrf_token = token

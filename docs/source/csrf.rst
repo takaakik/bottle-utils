@@ -34,6 +34,15 @@ The keys have following meaning:
 - ``csrf.expires`` setting is in seconds and sets the cookie's max-age
 
 
+Token format
+------------
+
+New tokens use 32 random bytes from Python's ``secrets`` module. Each
+token is a string of 64 lowercase hexadecimal characters. Existing signed
+cookies containing text or legacy ASCII byte tokens remain valid under
+the same signing key. Reused byte tokens are saved as text on GET.
+
+
 Caveat
 ------
 
