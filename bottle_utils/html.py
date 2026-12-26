@@ -2,11 +2,11 @@
 
 import functools
 
-from urllib.parse import quote, unquote
+from urllib.parse import parse_qsl, quote, unquote
 
 from decimal import Decimal
 from dateutil.parser import parse
-from bottle import request, MultiDict, _parse_qsl
+from bottle import request, MultiDict
 
 from .common import to_bytes, to_unicode, attr_escape, html_escape
 
@@ -80,7 +80,15 @@ class QueryDict(MultiDict):
     """
 
     def __init__(self, qs=''):
-        super(QueryDict, self).__init__(_parse_qsl(qs))
+        if isinstance(qs, (bytes, bytearray)):
+            raise TypeError('expected str')
+        if not isinstance(qs, str):
+            raise AttributeError('expected str')
+
+        # Latin-1 preserves Bottle's byte-for-byte decoding of percent escapes.
+        pairs = parse_qsl(qs, keep_blank_values=True, encoding='latin1',
+                          separator='&')
+        super(QueryDict, self).__init__(pairs)
 
     def add_qparam(self, **params):
         """
