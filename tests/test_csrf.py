@@ -10,6 +10,7 @@ Licensed under BSD license. See ``LICENSE`` file in the source directory.
 
 import hmac
 import re
+from http.cookiejar import CookieJar
 from http.cookies import SimpleCookie
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,6 +19,7 @@ from unittest import mock
 import bottle
 import pytest
 from webtest import TestApp
+from webtest.forms import Hidden
 
 from bottle_utils.csrf import *
 
@@ -208,20 +210,47 @@ def test_csrf_tag(request, get_conf):
 
 # Integration tests
 
-from csrf_app import test_app
+@pytest.fixture
+def form_client():
+    app = bottle.Bottle()
+    app.config['csrf.secret'] = 'foo'
+
+    @app.get('/csrf_token')
+    @app.get('/csrf_token_other')
+    @csrf_token
+    def form_view():
+        return bottle.template('<form method="POST">{{! csrf_tag() }}</form>',
+                               csrf_tag=csrf_tag)
+
+    @app.post('/csrf_token')
+    @csrf_protect
+    def post_view():
+        return 'success'
+
+    @app.post('/csrf_token_other')
+    @csrf_protect
+    def other_post_view():
+        return 'success other'
+
+    return TestApp(app, cookiejar=CookieJar())
 
 
-def test_csrf_token():
-    res = test_app.get('/csrf_token')
-    assert '_csrf_token' in test_app.cookies
-    token = test_app.cookies['_csrf_token']
+@pytest.mark.parametrize('path, expected', [
+    ('/csrf_token', 'success'),
+    ('/csrf_token_other', 'success other'),
+])
+def test_csrf_token(form_client, path, expected):
+    res = form_client.get(path)
+    assert '_csrf_token' in form_client.cookies
+    token = form_client.cookies['_csrf_token']
     assert 'Path=/' in res.headers['Set-Cookie'].split('; ')
+    assert isinstance(res.form['_csrf_token'], Hidden)
+    assert res.form['_csrf_token'].value
     res = res.form.submit()
     assert res.status == '200 OK'
-    assert res.text == 'success'
+    assert res.text == expected
     # New token is set
-    assert test_app.cookies['_csrf_token'] != token
-
+    assert form_client.cookies['_csrf_token'] != token
 
 
 def test_csrf_subdirectory_cookie():
