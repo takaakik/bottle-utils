@@ -15,6 +15,9 @@ import pytest
 
 import urllib.parse as urlparse
 
+import bottle
+import webtest
+
 import bottle_utils.html as mod
 
 
@@ -331,10 +334,11 @@ def test_query_empty():
     ('x=%GG', [('x', '%GG')], 'x=%25GG'),
     ('x=%00', [('x', '\x00')], 'x=%00'),
     ('日=本', [('日', '本')], '%E6%97%A5=%E6%9C%AC'),
-    # Temporary compatibility checks: percent-encoded Unicode does not
-    # round-trip because input uses Latin-1 and output uses UTF-8.
-    ('q=%E6%97%A5', [('q', '\xe6\x97\xa5')], 'q=%C3%A6%C2%97%C2%A5'),
-    ('%C3%A9=x', [('\xc3\xa9', 'x')], '%C3%83%C2%A9=x'),
+    ('q=%E6%97%A5', [('q', '日')], 'q=%E6%97%A5'),
+    ('%C3%A9=x', [('é', 'x')], '%C3%A9=x'),
+    ('q=caf%E9', [('q', 'café')], 'q=caf%C3%A9'),
+    ('q=%E6%97%A5%FF%C3%A9', [('q', '日ÿé')], 'q=%E6%97%A5%C3%BF%C3%A9'),
+    ('%FF=1&%FE=2', [('ÿ', '1'), ('þ', '2')], '%C3%BF=1&%C3%BE=2'),
     ('q=%FF', [('q', '\xff')], 'q=%C3%BF'),
     ('q=%C3%28', [('q', '\xc3(')], 'q=%C3%83%28'),
 ])
@@ -343,6 +347,42 @@ def test_query_parsing_and_serialization(qs, pairs, encoded):
     assert list(query.allitems()) == pairs
     assert str(query) == encoded
     assert query.to_qs() == '?' + encoded
+    assert list(mod.QueryDict(encoded).allitems()) == pairs
+
+
+@pytest.mark.parametrize('text', ['日本語', '한국어', '中文', 'café', '🍣'])
+def test_query_utf8_round_trip(text):
+    encoded = urlparse.urlencode([(text, text)])
+    query = mod.QueryDict(encoded)
+    assert query[text] == text
+    assert str(query) == encoded
+    assert str(mod.QueryDict(text + '=' + text)) == encoded
+
+
+def test_query_equivalent_keys():
+    qs = 'é=1&%C3%A9=&%E9=3&%c3%a9'
+    query = mod.QueryDict(qs)
+    assert list(query) == ['é']
+    assert query.getall('é') == ['1', '', '3', '']
+    assert str(query) == '%C3%A9=1&%C3%A9=&%C3%A9=3&%C3%A9='
+    assert str(mod.set_qparam(qs, é='日')) == '%C3%A9=%E6%97%A5'
+    assert str(mod.del_qparam(qs, 'é')) == ''
+
+
+def test_query_from_bottle_request():
+    app = bottle.Bottle()
+
+    @app.get('/')
+    def index():
+        query = mod.add_qparam(q='🍣')
+        return dict(raw=bottle.request.query_string,
+                    decoded=bottle.request.query.getunicode('q'),
+                    values=query.getall('q'), encoded=str(query))
+
+    qs = 'q=&q=%E6%97%A5'
+    result = webtest.TestApp(app).get('/?' + qs).json
+    assert result == dict(raw=qs, decoded='日', values=['', '日', '🍣'],
+                          encoded=qs + '&q=%F0%9F%8D%A3')
 
 
 @pytest.mark.parametrize(('qs', 'values'), [

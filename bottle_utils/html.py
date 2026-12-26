@@ -32,12 +32,13 @@ class QueryDict(MultiDict):
 
         >>> q = QueryDict('a=1&b=2')
 
-    The query string is parsed and converted to ``MultiDict`` format. This
-    works exactly the same way as ``request.query``.
+    Pass the raw query string from ``request.query_string``. Percent-encoded
+    keys and values are decoded as UTF-8. Each undecodable byte is treated
+    as a Latin-1 character. Keys that decode to the same text share a list
+    of values in input order.
 
     Second difference is the way string coercion is handled. ``QueryDict``
-    instances can be converted back into a query string by coercing them into
-    string or bytestring::
+    instances serialize non-ASCII text as percent-encoded UTF-8::
 
         >>> str(q)
         'a=1&b=2'
@@ -61,7 +62,7 @@ class QueryDict(MultiDict):
 
         >>> q = QueryDict('a=1&b=2')
         >>> q.del_qparam('a').set_qparam(b=3).add_qparam(d=2, k=12)
-        >>> str(s)
+        >>> str(q)
         'b=3&d=2&k=12'
 
     When used with functions like :py:func:`~add_qparam`, this provides a more
@@ -79,18 +80,21 @@ class QueryDict(MultiDict):
     information on how ``MultiDict`` objects work.
     """
 
+    # Map only the bytes that surrogateescape could not decode as UTF-8.
+    _surrogate_to_latin1 = {0xDC00 + b: b for b in range(0x80, 0x100)}
+
     def __init__(self, qs=''):
         if isinstance(qs, (bytes, bytearray)):
             raise TypeError('expected str')
         if not isinstance(qs, str):
             raise AttributeError('expected str')
 
-        # Latin-1 preserves Bottle's byte-for-byte decoding of percent escapes.
-        pairs = parse_qsl(qs, keep_blank_values=True, encoding='latin1',
-                          separator='&')
+        pairs = parse_qsl(qs, keep_blank_values=True, encoding='utf-8',
+                          errors='surrogateescape', separator='&')
         super(QueryDict, self).__init__()
         for key, value in pairs:
-            self.append(key, value)
+            self.append(key.translate(self._surrogate_to_latin1),
+                        value.translate(self._surrogate_to_latin1))
 
     def add_qparam(self, **params):
         """

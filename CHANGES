@@ -1,4 +1,7 @@
 Unreleased
+  - QueryDict now decodes percent-encoded keys and values as UTF-8 and
+    treats individual undecodable bytes as Latin-1. Equivalent key spellings
+    share all values in input order. Output always uses UTF-8.
   - QueryDict now retains all values for repeated keys, including empty
     values. Single-key lookup still returns the last value. Serialization
     groups values by key in first-seen key order and preserves their order
