@@ -4,6 +4,7 @@ import hmac as _hmac
 
 from bottle import request, response
 
+from ._cookies import _secret_bytes
 from .lazy import lazy
 
 
@@ -57,15 +58,7 @@ def _cookie_options():
 
 
 def _get_secret():
-    secret = request.app.config['flash.secret']
-    if not isinstance(secret, (str, bytes)) or not secret.strip():
-        raise ValueError('flash.secret must be a non-blank str or bytes')
-    if isinstance(secret, bytes):
-        return secret
-    try:
-        return secret.encode('utf-8')
-    except UnicodeEncodeError:
-        raise ValueError('flash.secret must be UTF-8 encodable') from None
+    return _secret_bytes(request.app.config['flash.secret'], 'flash.secret')
 
 
 def _encode(data):

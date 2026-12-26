@@ -400,14 +400,19 @@ def test_invalid_secret(request, secret):
     request.app.config = {'csrf.secret': secret}
     with pytest.raises(ValueError) as exc:
         get_conf()
-    assert str(exc.value) in (
-        'csrf.secret must be a non-blank str or bytes',
-        'csrf.secret must be UTF-8 encodable',
-    )
+    reason = 'UTF-8 encodable' if secret == 'private\ud800' else 'a non-blank str or bytes'
+    assert str(exc.value) == f'csrf.secret must be {reason}'
+
+
+@mock.patch(MOD + 'request')
+def test_secret_error_precedes_invalid_expiry(request):
+    request.app.config = {'csrf.secret': None, 'csrf.expires': None}
+    with pytest.raises(ValueError, match='csrf.secret'):
+        get_conf()
 
 
 @pytest.mark.parametrize('secret', [
-    'x', b'x', '日本語', b'\xff\x00', ' key ', b' key ',
+    'x', b'x', '日本語', b'\xff\x00', ' key ', b' key ', b'\xc2\xa0',
 ])
 def test_secret_preserved_for_signed_cookie(secret):
     client = csrf_client()

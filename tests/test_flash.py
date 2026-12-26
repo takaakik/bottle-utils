@@ -217,7 +217,7 @@ def signed_value(payload, key=b'test-key'):
     return f'v1.{payload}.{tag}'
 
 
-@pytest.mark.parametrize('key', ['a', ' 日本 ', b' key ', b'\xff'])
+@pytest.mark.parametrize('key', ['a', ' 日本 ', b' key ', b'\xff', b'\xc2\xa0'])
 def test_signed_format(app, client, key):
     app.config['flash.secret'] = key
     save(client, 'Hello')
@@ -237,14 +237,32 @@ def test_missing_secret(app, client):
 
 @pytest.mark.parametrize('key', [
     None, '', b'', ' \t', b'\n ', 0, 1, True, [], {}, bytearray(b'key'),
-    'sensitive\ud800',
+    'sensitive\ud800', '\u00a0',
 ])
 def test_invalid_secret(app, client, key):
     app.config['flash.secret'] = key
     app.config['catchall'] = False
     with pytest.raises(ValueError, match='flash.secret') as error:
         client.get('/sub/skip')
-    assert 'sensitive' not in str(error.value)
+    reason = 'UTF-8 encodable' if key == 'sensitive\ud800' else 'a non-blank str or bytes'
+    assert str(error.value) == f'flash.secret must be {reason}'
+
+
+def test_secret_error_precedes_invalid_path(app, client):
+    app.config.update({'catchall': False, 'flash.secret': None, 'flash.path': ''})
+    with pytest.raises(ValueError, match='flash.secret'):
+        save(client)
+
+
+def test_bytes_secret_is_not_copied(app, client):
+    key = b' key '
+    app.config['flash.secret'] = key
+
+    @app.get('/key')
+    def check():
+        assert flash._get_secret() is key
+
+    client.get('/key')
 
 
 def test_no_cookie_needs_no_cleanup(client):

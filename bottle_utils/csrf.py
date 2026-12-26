@@ -5,6 +5,7 @@ import secrets as _secrets
 from bottle import request, response, abort
 from bottle import HTTPError as _HTTPError
 
+from ._cookies import _secret_bytes
 from .html import HIDDEN
 from .common import to_unicode
 
@@ -26,13 +27,8 @@ def get_conf():
     """
     conf = request.app.config
     csrf_secret = conf['csrf.secret']
-    if not isinstance(csrf_secret, (str, bytes)) or not csrf_secret.strip():
-        raise ValueError('csrf.secret must be a non-blank str or bytes')
-    if isinstance(csrf_secret, str):
-        try:
-            csrf_secret.encode('utf-8')
-        except UnicodeEncodeError:
-            raise ValueError('csrf.secret must be UTF-8 encodable') from None
+    # Validate only: get_conf() returns the original secret object.
+    _secret_bytes(csrf_secret, 'csrf.secret')
     csrf_token_name = str(conf.get('csrf.token_name', CSRF_TOKEN))
     csrf_path = to_unicode(conf.get('csrf.path', ROOT), ENCODING)
     try:
