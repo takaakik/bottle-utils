@@ -13,6 +13,11 @@ This fork continues work originally developed by Outernet Inc. The project
 is alpha quality. Report problems on the `fork's issue tracker
 <https://github.com/takaakik/bottle-utils/issues>`_.
 
+**Upgrading Flash in this unreleased fork?** Set ``flash.secret`` before
+upgrading. The fixed ``flash.SECRET`` has been removed, old Flash cookies
+are discarded and messages must be ``str`` values. See the
+`Flash guide <docs/source/flash.rst>`_ for migration and configuration.
+
 .. start-guide
 
 Installation

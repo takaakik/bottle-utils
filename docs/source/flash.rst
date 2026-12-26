@@ -9,14 +9,16 @@ One example would be "You have logged out" message after logging the user out.
 There are several ways to do this, but storing the message in a cookie is the
 most straightforward. This module provides methods for doing just that.
 
-Unicode strings are fully supported.
+Messages must be UTF-8 encodable Unicode strings.
 
 Basic usage
 -----------
 
 Before upgrading, generate a separate secret for your application once,
-for example with ``secrets.token_hex(32)``. Store it securely and supply the
-same value to all workers. Configure ``flash.secret`` before installing
+for example with ``secrets.token_hex(32)``. Keep it out of source control
+and use a different key for CSRF and other purposes. Supply the same Flash
+key to all workers and keep it across restarts. Generating a new key at
+startup invalidates pending messages. Configure ``flash.secret`` before installing
 :py:func:`~bottle_utils.flash.message_plugin` on your application::
 
     import os
@@ -33,16 +35,21 @@ raises ``ValueError``. The old ``flash.SECRET`` constant has been removed.
 Upgrade all workers together. Pending messages in old cookies are discarded
 without deserialization.
 
-This makes ``bottle.request.message`` object and ``bottle.response.flash()``
-method available to all request handlers. To set a message, use
+The plugin makes ``bottle.request.message`` and ``bottle.response.flash()``
+available to request handlers. To set a message, use
 ``response.flash()``::
 
     response.flash('This is my message')
 
 To show the message in the interface, make the ``request.message`` object
-available to your template's context and simply output it in your template::
+available as ``message`` in your template. Use SimpleTemplate's normal
+escaped output for HTML text::
 
     <p class="flash">{{ message }}</p>
+
+Flash treats messages as plain text. A valid signature does not make text
+safe to render as HTML. Avoid raw output (``{{!message}}``) and escape the
+message for the context in which you display it.
 
 Cookie settings
 ---------------
@@ -106,16 +113,33 @@ that fit. The limit accounts for the cookie name, format and signature
 within Bottle's 3,800-character allowance for the name and value. Oversized
 messages raise ``ValueError`` without replacing the current message.
 
-Flash checks the character count before encoding. If that count alone
-exceeds the byte limit, the size error takes precedence even for text
-that cannot be encoded as UTF-8. Otherwise invalid text raises
-``UnicodeEncodeError`` before the encoded byte count can be checked.
-
 Bottle's limit excludes attributes such as ``Path`` and ``SameSite``.
 A long path can push the complete ``Set-Cookie`` header beyond 4 KiB.
 Browsers vary in their size limits and how they count attributes.
 Keep messages and paths short and test the browsers you support.
 Acceptance by Bottle or WebTest does not guarantee browser storage.
+
+Saving messages and handling errors
+-----------------------------------
+
+``response.flash()`` checks the secret first, then raises ``TypeError`` for
+a message that is not a ``str``. If the character count alone exceeds the
+byte limit, the size error takes precedence even for invalid Unicode.
+Otherwise Flash encodes the text before checking the byte count. Encoding
+failures raise ``ValueError`` with the fixed message
+``Flash message must be UTF-8 encodable``. Update code that catches only
+``UnicodeEncodeError`` to catch ``ValueError``, which also covers size and
+configuration errors. These validation failures leave the current message
+and pending cookie operations unchanged.
+
+For UTF-8 conversion failures, Flash omits the input from the exception
+message and arguments and leaves the original encoding error out of the
+exception chain. This also applies to Flash and CSRF secret validation.
+Disable debug mode in production. Traceback tools and application
+performance monitoring (APM) services may still capture local variables.
+
+Consumption and response handling
+---------------------------------
 
 The plugin verifies the cookie before the handler runs. Invalid cookies
 produce an empty message and are scheduled for deletion. For valid cookies,
@@ -126,6 +150,16 @@ Within one response, the last successful Flash cookie operation takes
 effect. Read the current message before calling ``response.flash()`` to
 save a new one for the next request. Evaluating the new message in the
 same request schedules its deletion again.
+
+Normal handler returns and Bottle's ``redirect()`` preserve pending cookie
+changes. Returning a separate ``HTTPResponse`` or calling ``abort()`` can
+discard a save or deletion. Scheduling deletion only affects the current
+response. The browser must receive and apply the final cookie header.
+
+Flash keeps no server-side record of consumption and does not bind messages
+to an authentication session. A valid signed cookie can be replayed.
+Multiple tabs or concurrent requests can display the same message or
+overwrite each other's changes. Exactly-once display is not guaranteed.
 
 .. warning::
 

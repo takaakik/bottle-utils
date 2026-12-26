@@ -1,4 +1,9 @@
 Unreleased
+  - Intentional compatibility change: Flash messages that cannot be encoded
+    as UTF-8 now raise a plain ValueError with a fixed message. Update
+    handlers that catch only UnicodeEncodeError to catch ValueError.
+  - Flash and CSRF secret validation errors no longer retain the failed
+    UTF-8 conversion exception and its input in the exception context.
   - Reject oversized Flash messages before Base64 encoding and signing.
     Skip UTF-8 encoding when the character count alone exceeds the limit.
   - Fix lost Flash messages when saving after consuming a message or

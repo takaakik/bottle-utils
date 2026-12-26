@@ -70,7 +70,8 @@ def _decode_message(value, secret):
 @lazy
 def get_message():
     """
-    Return a lazy message. Evaluating it schedules cookie deletion.
+    Return a lazy message. Evaluating it schedules cookie deletion on the
+    current response. Replacing that response can discard the deletion.
     Looking up ``request.message`` can already trigger this evaluation.
     """
     response.delete_cookie(MESSAGE_KEY, **_cookie_options())
@@ -80,8 +81,10 @@ def get_message():
 def set_message(msg):
     """
     Sign and store a text message using the application's ``flash.secret``.
-    Raise TypeError for non-string messages and ValueError if the encoded
-    message cannot fit in the cookie.
+    Raise ``KeyError`` for a missing secret and ``TypeError`` for non-string
+    messages. Invalid settings, oversized messages and UTF-8 encoding
+    failures raise ``ValueError``. Encoding failures use the fixed message
+    ``Flash message must be UTF-8 encodable``.
     """
     secret = _get_secret()
     if not isinstance(msg, str):
@@ -113,14 +116,17 @@ def set_message(msg):
 
 def message_plugin(func):
     """
-    Manages flash messages. This is a Bottle plugin that adds attributes to
-    ``bottle.request`` and ``bottle.response`` objects for setting and
-    consuming the flash messages.
+    Add ``request.message`` and ``response.flash()`` to Bottle handlers.
 
     See `Basic usage`_.
 
-    Example::
+    With ``FLASH_SECRET`` set in the environment::
 
+        import os
+        from bottle import Bottle
+        from bottle_utils.flash import message_plugin
+
+        app = Bottle()
         app.config['flash.secret'] = os.environ['FLASH_SECRET']
         app.install(message_plugin)
 
