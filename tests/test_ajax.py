@@ -10,10 +10,14 @@ Licensed under BSD license. See ``LICENSE`` file in the source directory.
 
 from collections import UserDict
 from collections.abc import MutableMapping
+from http.cookiejar import CookieJar
 from types import MappingProxyType
 from unittest import mock
 
 import bottle
+import pytest
+from webtest import TestApp
+
 import bottle_utils.ajax as mod
 
 MOD = 'bottle_utils.ajax.'
@@ -118,15 +122,24 @@ def test_cache_header_roca(template, response, request):
 
 # Integration tests
 
-from app import test_app
+@pytest.fixture
+def client():
+    app = bottle.Bottle()
+
+    @app.get('/ajax_only')
+    @mod.ajax_only
+    def ajax_only_handler():
+        return 'success'
+
+    return TestApp(app, cookiejar=CookieJar())
 
 
-def test_normal_request_returns_400():
-    res = test_app.get('/ajax_only', expect_errors=True)
+def test_normal_request_returns_400(client):
+    res = client.get('/ajax_only', expect_errors=True)
     assert res.status_int == 400
 
 
-def test_ajax_request_does_work():
-    res = test_app.get('/ajax_only', xhr=True)
+def test_ajax_request_does_work(client):
+    res = client.get('/ajax_only', xhr=True)
     assert res.status == '200 OK'
     assert res.ubody == 'success'
