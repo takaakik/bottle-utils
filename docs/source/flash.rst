@@ -80,8 +80,13 @@ settings with ``app.config.load_config('flash.ini')`` before serving requests.
   ``/sub`` covering both the sending and receiving routes. It must start with
   a slash and contain only visible ASCII characters, excluding semicolons,
   question marks, hash signs and backslashes. Percent-encode spaces and
-  non-ASCII characters before configuration. Changing the path does not
-  remove cookies at the old path.
+  non-ASCII characters before configuration.
+
+When changing paths, expire the old Flash cookie at its original path and
+domain before issuing one at the new path. Otherwise a browser may send
+both cookies with the same name. The request does not identify their paths,
+so do not rely on their order. An old message can appear repeatedly while
+consuming it deletes the cookie at the new path instead.
 
 Flash validates these options when setting or deleting a cookie and raises
 ``ValueError`` for invalid settings. WebTest checks response headers and
@@ -100,6 +105,17 @@ With the default cookie name (``_flash``), a message can contain up to
 that fit. The limit accounts for the cookie name, format and signature
 within Bottle's 3,800-character allowance for the name and value. Oversized
 messages raise ``ValueError`` without replacing the current message.
+
+Flash checks the character count before encoding. If that count alone
+exceeds the byte limit, the size error takes precedence even for text
+that cannot be encoded as UTF-8. Otherwise invalid text raises
+``UnicodeEncodeError`` before the encoded byte count can be checked.
+
+Bottle's limit excludes attributes such as ``Path`` and ``SameSite``.
+A long path can push the complete ``Set-Cookie`` header beyond 4 KiB.
+Browsers vary in their size limits and how they count attributes.
+Keep messages and paths short and test the browsers you support.
+Acceptance by Bottle or WebTest does not guarantee browser storage.
 
 The plugin verifies the cookie before the handler runs. Invalid cookies
 produce an empty message and are scheduled for deletion. For valid cookies,

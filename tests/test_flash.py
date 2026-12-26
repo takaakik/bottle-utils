@@ -65,12 +65,16 @@ def test_getting_empty_message(client):
 
 @pytest.mark.parametrize('message', [
     'Hello', 'こんにちは', '안녕하세요', '你好', 'café', '🙂🚀',
-    '', 'first\nsecond', 'a\tb', '<tag>&"\'', 'e\u0301',
+    '', 'first\nsecond', 'a\tb', '<tag>&"\'', 'e\u0301', '\u00e9',
+    'a\0b', 'a\x01\x1fb', 'a\rb', 'a\r\nb', 'a\x7fb',
 ])
 def test_message_round_trip(client, message):
-    save(client, message)
+    saved = save(client, message)
     assert flash.MESSAGE_KEY in client.cookies
-    assert client.get('/sub/read').text == message
+    read = client.get('/sub/read')
+    for header in (saved.headers['Set-Cookie'], read.request.headers['Cookie']):
+        assert all(32 <= ord(char) < 127 for char in header)
+    assert read.text == message
     assert flash.MESSAGE_KEY not in client.cookies
     assert client.get('/sub/read').text == ''
 
@@ -259,6 +263,7 @@ def test_rotated_key(app, client):
     signed_value('QQ').replace('v1.', 'v2.'),
     signed_value('QQ').replace('.QQ.', '.Qg.'),
     signed_value('QQ')[:-1] + '!',
+    signed_value('QQ')[:-1], signed_value('QQ') + 'A',
     signed_value('A'), signed_value('QQ=='), signed_value('QR'),
     signed_value('Q!'), signed_value('4L+A'), signed_value('4L/A'),
     signed_value('_w'),
@@ -356,13 +361,18 @@ def test_oversize_before_encoding(app, client, monkeypatch, char, count, key):
 @pytest.mark.parametrize('bad, error', [
     (b'bytes', TypeError), (None, TypeError), (12, TypeError),
     ('a' * 2811, ValueError), ('日' * 937, ValueError), ('\ud800', UnicodeEncodeError),
-], ids=['bytes', 'none', 'integer', 'oversize', 'unicode-size', 'surrogate'])
+    ('a' * 2810 + '\ud800', ValueError),
+], ids=['bytes', 'none', 'integer', 'oversize', 'unicode-size', 'surrogate',
+        'oversize-surrogate'])
 def test_failed_save_preserves_message(app, client, bad, error):
     @app.post('/replace')
     def replace():
         bottle.response.flash('keep')
-        with pytest.raises(error):
+        with pytest.raises(error) as exc:
             bottle.response.flash(bad)
+        # UnicodeEncodeError is itself a ValueError.
+        if error is ValueError:
+            assert str(exc.value) == 'Flash message does not fit into a cookie'
         assert bottle.request._message == 'keep'
 
     client.post('/replace')
