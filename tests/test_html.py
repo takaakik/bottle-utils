@@ -345,18 +345,37 @@ def test_query_parsing_and_serialization(qs, pairs, encoded):
     assert query.to_qs() == '?' + encoded
 
 
-# Temporary compatibility check: construction loses earlier values for
-# duplicate keys, even though add_qparam can append multiple values.
-@pytest.mark.parametrize(('qs', 'last'), [
-    ('a=1&a=2', '2'),
-    ('a=1&a=', ''),
-    ('a=1&%61=3', '3'),
+@pytest.mark.parametrize(('qs', 'values'), [
+    ('a=1&a=2', ['1', '2']),
+    ('a=1&a=', ['1', '']),
+    ('a=1&%61=3', ['1', '3']),
+    ('a=&a=1&a&a=1', ['', '1', '', '1']),
 ])
-def test_query_duplicate_keys(qs, last):
+def test_query_duplicate_keys(qs, values):
     query = mod.QueryDict(qs)
-    assert query.getall('a') == [last]
-    assert str(query) == 'a=' + last
-    assert mod.add_qparam(query, a='4').getall('a') == [last, '4']
+    assert query['a'] == values[-1]
+    assert query.getall('a') == values
+    assert list(query.allitems()) == [('a', value) for value in values]
+    assert mod.add_qparam(query, a='4').getall('a') == values + ['4']
+
+
+def test_query_interleaved_keys():
+    query = mod.QueryDict('b=2&a=&b=1&a=3&b=')
+    assert list(query) == ['b', 'a']
+    assert query.getall('b') == ['2', '1', '']
+    assert query.getall('a') == ['', '3']
+    assert list(query.allitems()) == [
+        ('b', '2'), ('b', '1'), ('b', ''), ('a', ''), ('a', '3'),
+    ]
+    assert str(query) == 'b=2&b=1&b=&a=&a=3'
+    assert query.to_qs() == '?b=2&b=1&b=&a=&a=3'
+
+
+def test_query_helpers_with_duplicate_keys():
+    qs = 'a=1&b=2&a=&b=3'
+    assert str(mod.add_qparam(qs, a=4)) == 'a=1&a=&a=4&b=2&b=3'
+    assert str(mod.set_qparam(qs, a=4)) == 'a=4&b=2&b=3'
+    assert str(mod.del_qparam(qs, 'a')) == 'b=2&b=3'
 
 
 @pytest.mark.parametrize(('qs', 'error'), [

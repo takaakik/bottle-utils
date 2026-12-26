@@ -1,4 +1,8 @@
 Unreleased
+  - QueryDict now retains all values for repeated keys, including empty
+    values. Single-key lookup still returns the last value. Serialization
+    groups values by key in first-seen key order and preserves their order
+    within each key.
   - Support Python 3.11 through 3.15. Require Bottle >= 0.13.0 and
     python-dateutil >= 2.9.0.
   - Fix field validation after binding or rebinding a value.

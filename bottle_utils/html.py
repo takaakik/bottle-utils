@@ -88,7 +88,9 @@ class QueryDict(MultiDict):
         # Latin-1 preserves Bottle's byte-for-byte decoding of percent escapes.
         pairs = parse_qsl(qs, keep_blank_values=True, encoding='latin1',
                           separator='&')
-        super(QueryDict, self).__init__(pairs)
+        super(QueryDict, self).__init__()
+        for key, value in pairs:
+            self.append(key, value)
 
     def add_qparam(self, **params):
         """
