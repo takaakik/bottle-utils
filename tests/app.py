@@ -5,7 +5,6 @@ from webtest import TestApp
 
 from bottle_utils import ajax
 
-bottle.debug()
 
 app = bottle.default_app()
 app.config.update({'csrf.secret': 'foo'})

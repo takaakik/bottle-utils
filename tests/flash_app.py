@@ -5,7 +5,6 @@ from webtest import TestApp
 
 from bottle_utils import flash
 
-bottle.debug()
 app = bottle.default_app()
 app.install(flash.message_plugin)
 

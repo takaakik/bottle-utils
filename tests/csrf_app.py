@@ -5,7 +5,6 @@ from webtest import TestApp
 
 from bottle_utils import csrf
 
-bottle.debug()
 bottle.BaseTemplate.defaults.update({
     'csrf_tag': csrf.csrf_tag
 })
