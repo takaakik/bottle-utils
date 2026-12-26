@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bottle-utils"
+dynamic = ["version"]
+description = "Assortment of frequently used utilities for Bottle framework"
+readme = "README.rst"
+requires-python = ">=3.11"
+license = "BSD-2-Clause-Views"
+license-files = ["LICENSE"]
+authors = [{ name = "Outernet Inc", email = "branko@outernet.is" }]
+keywords = ["bottle", "utils", "i18n", "http", "lazy", "csrf", "ajax"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Topic :: Utilities",
+    "Framework :: Bottle",
+    "Environment :: Web Environment",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
+dependencies = [
+    "bottle>=0.13.0",
+    "python-dateutil>=2.9.0",
+]
+
+[project.urls]
+Repository = "https://github.com/takaakik/bottle-utils"
+Issues = "https://github.com/takaakik/bottle-utils/issues"
+
+[dependency-groups]
+test = ["pytest", "WebTest"]
+docs = ["Sphinx", "sphinx-rtd-theme"]
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = { attr = "bottle_utils.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["bottle_utils", "bottle_utils.*"]
+namespaces = false
