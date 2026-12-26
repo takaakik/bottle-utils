@@ -1,3 +1,17 @@
+Unreleased
+  - Support Python 3.11 through 3.15. Require Bottle >= 0.13.0 and
+    python-dateutil >= 2.9.0.
+  - Fix field validation after binding or rebinding a value.
+  - Fix flash messages on Bottle 0.13 and use text for cookie paths
+    and Cache-Control headers.
+  - Store CSRF tokens as text and continue reading earlier byte tokens.
+  - Remove Python 2 branches while keeping PY2, PY3, unicode and
+    basestring available from bottle_utils.common.
+  - Move package metadata to pyproject.toml, separate test and docs
+    dependencies and use unittest.mock. Include test helpers in the sdist.
+  - Test minimum and latest runtime dependencies with tox and GitHub
+    Actions. Check wheel and source distributions in CI.
+
 0000-00-00 : MASTER : Latest development version
   - Minor i18n-related fix.
   - Decorator to automatically select templates based on locale

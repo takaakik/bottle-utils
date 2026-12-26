@@ -25,7 +25,7 @@ Example usage is provided for both of the classes.
     Authors of this module use social metadata only very rarely. As such, the
     features found in this module may not always be up to date. Please file
     issues you find with the social metadata support to the `GitHub issue
-    tracker <https://github.com/Outernet-Project/bottle-utils/issues/>`_.
+    tracker <https://github.com/takaakik/bottle-utils/issues/>`_.
 
 Classes
 -------

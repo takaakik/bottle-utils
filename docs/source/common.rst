@@ -1,24 +1,27 @@
 Common utilities (``bottle_utils.common``)
 ==========================================
 
-The ``bottle_utils.common`` module contains functions and constants that are
-used in other modules.
+Use ``to_unicode()`` to decode byte strings and ``to_bytes()`` to encode
+text. Both default to UTF-8. For example, ``to_unicode(b'hello')``
+returns ``'hello'``, whereas ``str(b'hello')`` includes the bytes prefix.
 
-This module also contains a few constants and variables that improve code that
-targets both Python 2.x and Python 3.x. Note, though, that this mostly works in
-the context of Bottle Utils and hasn't been tested in too many different
-versions of Python. If you want a more comprehensive solution, you should look
-at six_.
+Compatibility names
+-------------------
 
-This module also contains names ``unicode`` and ``basestring``, which work as
-expected in both Python 2.x and Python 3.x.
+Existing applications can still import these names from ``bottle_utils.common``.
+They have fixed values on every supported Python version.
+
+* ``PY2`` is ``False``.
+* ``PY3`` is ``True``.
+* ``unicode`` is an alias for ``str``.
+* ``basestring`` is also an alias for ``str``. It does not include ``bytes``.
+
+Use ``str`` directly in new code. For example, use ``isinstance(value, str)``
+to check for text.
 
 Module contents
 ---------------
 
 .. automodule:: bottle_utils.common
    :members:
-   :exclude-members: unicode, basestring
-
-
-.. _six: https://pypi.python.org/pypi/six
+   :exclude-members: PY2, PY3, unicode, basestring

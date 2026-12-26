@@ -8,7 +8,7 @@ App configuration
 -----------------
 
 Functions in this module require the Bottle application to be `configured
-<http://bottlepy.org/docs/0.12/configuration.html>`_ with CSRF-specific
+<https://bottlepy.org/docs/stable/configuration.html>`_ with CSRF-specific
 options.
 
 Here is an example of file-based configuration::
