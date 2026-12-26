@@ -625,3 +625,19 @@ def test_cookie_options_from_ini():
         client.app.config.load_config(str(ini))
     res = client.get('https://localhost/sub/form')
     assert_cookie_options(res, CSRF_TOKEN, '/', True, False, 'none')
+
+
+@pytest.mark.parametrize('first', ['secure', 'httponly'])
+def test_cookie_error_order(first):
+    client = csrf_client()
+    client.app.config.update({
+        'catchall': False,
+        'csrf.secure': 'bad' if first == 'secure' else False,
+        'csrf.httponly': 'bad',
+        'csrf.samesite': 'bad',
+    })
+    # A missing cookie causes a 403 without writing or deleting a cookie.
+    client.post('/sub/submit', status=403)
+    with pytest.raises(ValueError) as error:
+        client.get('/sub/form')
+    assert str(error.value) == f'csrf.{first} must be a boolean'

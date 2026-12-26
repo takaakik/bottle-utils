@@ -4,7 +4,7 @@ import hmac as _hmac
 
 from bottle import request, response
 
-from ._cookies import _secret_bytes
+from ._cookies import _cookie_flags, _secret_bytes
 from .lazy import lazy
 
 
@@ -16,18 +16,6 @@ _COOKIE_LIMIT = 3800
 # Each unpadded Base64 character carries six bits of the SHA-256 digest.
 _SIGNATURE_LENGTH = (256 + 5) // 6
 _SIZE_ERROR = 'Flash message does not fit into a cookie'
-_BOOLEAN_VALUES = {
-    'true': True, 'yes': True, 'on': True, '1': True,
-    'false': False, 'no': False, 'off': False, '0': False,
-}
-
-
-def _cookie_bool(value, key):
-    if isinstance(value, str):
-        value = _BOOLEAN_VALUES.get(value.strip().lower())
-    if not isinstance(value, bool):
-        raise ValueError('{} must be a boolean'.format(key))
-    return value
 
 
 def _cookie_options():
@@ -37,24 +25,8 @@ def _cookie_options():
     if (not isinstance(path, str) or not path.startswith('/') or
             any(not '!' <= c <= '~' or c in ';?#\\' for c in path)):
         raise ValueError('flash.path must be an absolute ASCII cookie path')
-    options = {'path': path}
-    for name, default in (('secure', False), ('httponly', True)):
-        key = 'flash.' + name
-        if _cookie_bool(conf.get(key, default), key):
-            options[name] = True
-
-    # Passing None to Bottle would explicitly set SameSite=None.
-    value = conf.get('flash.samesite', 'Lax')
-    if value is not None:
-        if not isinstance(value, str):
-            raise ValueError('flash.samesite must be a string or None')
-        value = value.strip().lower()
-        if value not in ('lax', 'strict', 'none'):
-            raise ValueError('flash.samesite must be Lax, Strict or None')
-        if value == 'none' and not options.get('secure'):
-            raise ValueError('flash.samesite=None requires flash.secure=True')
-        options['samesite'] = value
-    return options
+    flags = _cookie_flags(conf, 'flash', httponly=True, samesite='Lax')
+    return {'path': path, **flags}
 
 
 def _get_secret():

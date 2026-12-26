@@ -19,7 +19,7 @@ import bottle
 import pytest
 from webtest import TestApp
 
-from bottle_utils import flash
+from bottle_utils import csrf, flash
 from bottle_utils.lazy import Lazy
 
 
@@ -573,3 +573,45 @@ def test_save_after_automatic_deletion(client, value):
     result = save(client, 'new')
     assert_attributes(result)
     assert client.get('/sub/read').text == 'new'
+
+
+@pytest.mark.parametrize('first', ['path', 'secure', 'httponly'])
+def test_cookie_error_order(app, client, first):
+    app.config.update({
+        'catchall': False,
+        'flash.path': '' if first == 'path' else '/',
+        'flash.secure': False if first == 'httponly' else 'bad',
+        'flash.httponly': 'bad',
+        'flash.samesite': 'bad',
+    })
+    client.get('/sub/skip')
+    with pytest.raises(ValueError) as error:
+        save(client)
+    reason = 'an absolute ASCII cookie path' if first == 'path' else 'a boolean'
+    assert str(error.value) == f'flash.{first} must be {reason}'
+
+
+@pytest.mark.parametrize('settings, csrf_flags, flash_flags', [
+    ({}, (False, False, ''), (False, True, 'lax')),
+    ({'csrf.secure': True, 'csrf.httponly': True, 'csrf.samesite': 'Strict'},
+     (True, True, 'strict'), (False, True, 'lax')),
+    ({'flash.secure': True, 'flash.httponly': False, 'flash.samesite': 'None'},
+     (False, False, ''), (True, False, 'none')),
+])
+def test_cookie_settings_are_independent(app, client, settings, csrf_flags, flash_flags):
+    app.config['csrf.secret'] = 'csrf-key'
+    app.config.update(settings)
+
+    @app.get('/both')
+    @csrf.csrf_token
+    def both():
+        bottle.response.flash('saved')
+
+    result = client.get('https://localhost/both')
+    cookies = SimpleCookie()
+    for header in result.headers.getall('Set-Cookie'):
+        cookies.load(header)
+    for name, flags in [(csrf.CSRF_TOKEN, csrf_flags), (flash.MESSAGE_KEY, flash_flags)]:
+        cookie = cookies[name]
+        assert (bool(cookie['secure']), bool(cookie['httponly']),
+                cookie['samesite'].lower()) == flags

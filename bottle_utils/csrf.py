@@ -5,7 +5,7 @@ import secrets as _secrets
 from bottle import request, response, abort
 from bottle import HTTPError as _HTTPError
 
-from ._cookies import _secret_bytes
+from ._cookies import _cookie_flags, _secret_bytes
 from .html import HIDDEN
 from .common import to_unicode
 
@@ -13,10 +13,6 @@ ROOT = '/'
 CSRF_TOKEN = '_csrf_token'
 EXPIRES = 600  # seconds
 ENCODING = 'latin1'
-_BOOLEAN_VALUES = {
-    'true': True, 'yes': True, 'on': True, '1': True,
-    'false': False, 'no': False, 'off': False, '0': False,
-}
 
 
 def get_conf():
@@ -38,35 +34,11 @@ def get_conf():
     return csrf_secret, csrf_token_name, csrf_path, cookie_expires
 
 
-def _cookie_bool(value, key):
-    if isinstance(value, str):
-        value = _BOOLEAN_VALUES.get(value.strip().lower())
-    if not isinstance(value, bool):
-        raise ValueError('{} must be a boolean'.format(key))
-    return value
-
-
 def _cookie_options(path):
     """Validate cookie attributes when setting or deleting a CSRF cookie."""
     conf = request.app.config
-    options = {'path': path}
-    for name in ('secure', 'httponly'):
-        key = 'csrf.' + name
-        if key in conf and _cookie_bool(conf[key], key):
-            options[name] = True
-
-    # Passing None to Bottle would explicitly set SameSite=None.
-    if 'csrf.samesite' in conf and conf['csrf.samesite'] is not None:
-        value = conf['csrf.samesite']
-        if not isinstance(value, str):
-            raise ValueError('csrf.samesite must be a string or None')
-        value = value.strip().lower()
-        if value not in ('lax', 'strict', 'none'):
-            raise ValueError('csrf.samesite must be Lax, Strict or None')
-        if value == 'none' and not options.get('secure'):
-            raise ValueError('csrf.samesite=None requires csrf.secure=True')
-        options['samesite'] = value
-    return options
+    flags = _cookie_flags(conf, 'csrf', httponly=False, samesite=None)
+    return {'path': path, **flags}
 
 
 def _set_token_cookie(token, secret, token_name, path, expires):
