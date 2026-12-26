@@ -100,6 +100,11 @@ produce an empty message and are scheduled for deletion. For valid cookies,
 evaluating the :py:class:`~bottle_utils.lazy.Lazy` object schedules deletion.
 Even looking up ``request.message`` can trigger evaluation in Bottle.
 
+Within one response, the last successful Flash cookie operation takes
+effect. Read the current message before calling ``response.flash()`` to
+save a new one for the next request. Evaluating the new message in the
+same request schedules its deletion again.
+
 .. warning::
 
    There is no mechanism for automatically clearing messages if they are not

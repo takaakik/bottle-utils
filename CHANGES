@@ -1,4 +1,6 @@
 Unreleased
+  - Fix lost Flash messages when saving after consuming a message or
+    discarding an invalid cookie in the same request.
   - Flash cookies now default to HttpOnly and SameSite=Lax. This intentional
     change affects JavaScript access and cross-site requests. Configure
     flash.secure, flash.httponly, flash.samesite and flash.path for both

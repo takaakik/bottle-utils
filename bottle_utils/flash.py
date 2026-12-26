@@ -122,7 +122,9 @@ def set_message(msg):
     value = f'v1.{payload}.{_signature(payload, secret)}'
     if len(MESSAGE_KEY) + len(value) > _COOKIE_LIMIT:
         raise ValueError('Flash message does not fit into a cookie')
-    response.set_cookie(MESSAGE_KEY, value, **_cookie_options())
+    # Clear expiry attributes left by an earlier deletion on this response.
+    response.set_cookie(MESSAGE_KEY, value, max_age='', expires='',
+                        **_cookie_options())
     if hasattr(request, '_message'):
         del request._message
     request._message = msg

@@ -433,3 +433,57 @@ def test_redirect_attributes(app, client):
     result = result.follow()
     assert_attributes(result, '/sub', True, True, 'strict', deleted=True)
     assert not client.cookies
+
+
+@pytest.mark.parametrize('operations, expected', [
+    ('read save', 'new'),
+    ('read save replace', 'last'),
+    ('read read save', 'new'),
+    ('save read replace', 'last'),
+    ('read save redirect', 'new'),
+    ('read save read', ''),
+    ('read fail', ''),
+    ('read save fail', 'new'),
+])
+def test_last_flash_operation(app, client, operations, expected):
+    app.config.update({'flash.path': '/sub', 'flash.secure': True,
+                       'flash.httponly': True, 'flash.samesite': 'Strict'})
+    client.extra_environ['wsgi.url_scheme'] = 'https'
+
+    @app.post('/sub/change')
+    def change():
+        current = 'old'
+        for operation in operations.split():
+            if operation == 'read':
+                assert str(bottle.request.message) == current
+            elif operation == 'fail':
+                with pytest.raises(TypeError):
+                    bottle.response.flash(None)
+                assert bottle.request._message == current
+            elif operation == 'redirect':
+                bottle.redirect('/sub/read')
+            else:
+                current = {'save': 'new', 'replace': 'last'}[operation]
+                bottle.response.flash(current)
+
+    client.set_cookie('other', 'keep')
+    other = client.cookies['other']
+    assert_attributes(save(client, 'old'), '/sub', True, True, 'strict')
+    result = client.post('/sub/change')
+    assert_attributes(result, '/sub', True, True, 'strict', deleted=not expected)
+    assert (flash.MESSAGE_KEY in client.cookies) == bool(expected)
+    if operations.endswith('redirect'):
+        assert result.status_int in (302, 303)
+        assert result.follow().text == expected
+    else:
+        assert client.get('/sub/read').text == expected
+    assert client.cookies == {'other': other}
+
+
+@pytest.mark.parametrize('value', ['invalid', '!dummy?legacy'])
+def test_save_after_automatic_deletion(client, value):
+    save(client, 'old')
+    next(iter(client.cookiejar)).value = value
+    result = save(client, 'new')
+    assert_attributes(result)
+    assert client.get('/sub/read').text == 'new'
