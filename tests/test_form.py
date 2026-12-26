@@ -53,9 +53,8 @@ class TestField(object):
         field1 = mod.Field()
         field2 = mod.Field()
         field3 = mod.Field()
-        assert field1._order == 0
-        assert field2._order == 1
-        assert field3._order == 2
+        assert field2._order == field1._order + 1
+        assert field3._order == field2._order + 1
 
     def test_bind(self):
         class CustomField(mod.Field):

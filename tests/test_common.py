@@ -43,7 +43,7 @@ def test_html_escaping():
 
 
 @mock.patch(MOD + 'request')
-def test_full_url(request):
+def test_full_url_without_port(request):
     request.urlparts.scheme = 'http'
     request.urlparts.hostname = 'foo'
     request.urlparts.port = None
@@ -51,7 +51,7 @@ def test_full_url(request):
 
 
 @mock.patch(MOD + 'request')
-def test_full_url(request):
+def test_full_url_with_port(request):
     request.urlparts.scheme = 'https'
     request.urlparts.hostname = 'foo'
     request.urlparts.port = 9000
