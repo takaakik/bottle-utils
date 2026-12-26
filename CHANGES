@@ -1,4 +1,6 @@
 Unreleased
+  - Clarify CSRF token reuse, session binding limitations and how Bottle
+    response handling affects cookie updates, deletion and cache control.
   - Add optional csrf.secure, csrf.httponly and csrf.samesite settings
     for issuing, refreshing and deleting CSRF cookies. All three attributes
     remain omitted by default. Explicit SameSite=None requires Secure.

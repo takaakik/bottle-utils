@@ -103,18 +103,14 @@ def _ascii_token(value):
 
 def csrf_token(func):
     """
-    Create and set CSRF token in preparation for subsequent POST request. This
-    decorator is used to set the token. It also sets the ``'Cache-Control'``
-    header in order to prevent caching of the page on which the token appears.
+    Prepare a form for a POST handler decorated with :py:func:`~csrf_protect`.
 
-    When an existing token cookie is found, it is reused. The existing token is
-    reset so that the expiration time is extended each time it is reused.
+    Reuse a valid token and refresh the cookie's maximum age, or generate
+    a new token. The decorator sets the cookie and a ``Cache-Control`` header
+    on the current response. Returning a separate ``bottle.HTTPResponse``
+    can discard both.
 
-    The POST handler must use the :py:func:`~csrf_protect` decotrator for the
-    token to be used in any way.
-
-    The token is available in the ``bottle.request`` object as ``csrf_token``
-    attribute::
+    Pass ``request.csrf_token`` to the template::
 
         @app.get('/')
         @bottle.view('myform')
@@ -122,8 +118,8 @@ def csrf_token(func):
         def put_token_in_form():
             return dict(token=request.csrf_token)
 
-    In a view, you can render this token as a hidden field inside the form. The
-    hidden field must have a name ``_csrf_token``::
+    Use :py:func:`~csrf_tag` or name the hidden field according to
+    ``csrf.token_name``. The default field name is ``_csrf_token``::
 
         <form method="POST">
             <input type="hidden" name="_csrf_token" value="{{ token }}">
@@ -147,19 +143,16 @@ def csrf_token(func):
 
 def csrf_protect(func):
     """
-    Perform CSRF protection checks. Performs checks to determine if submitted
-    form data matches the token in the cookie. It is assumed that the GET
-    request handler successfully set the token for the request and that the
-    form was instrumented with a CSRF token field. Use the
-    :py:func:`~csrf_token` decorator to do this.
+    Check the submitted form token against the signed cookie issued by
+    :py:func:`~csrf_token`. Failed checks raise HTTP 403 before the handler runs.
 
-    If the handler function returns (i.e., it is not interrupted with
-    ``bottle.abort()``, ``bottle.redirect()``, and similar functions that throw
-    an exception, a new token is set and response is returned to the requester.
-    It is therefore recommended to perform a reidrect on successful POST.
+    After validation succeeds, the decorator generates a new token and
+    sets its cookie on the current response **before calling the handler**.
+    A normal return or ``bottle.redirect()`` preserves the updated cookie.
+    Calling ``bottle.abort()`` or returning a separate ``bottle.HTTPResponse``
+    can discard it.
 
-    Generally, the handler does not need to do anything
-    CSRF-protection-specific. All it needs is the decorator::
+    For example, redirect after a successful submission::
 
         @app.post('/')
         @bottle.view('myform')
@@ -191,13 +184,10 @@ def csrf_protect(func):
 
 def csrf_tag():
     """
-    Generte HTML for hidden form field. This is a convenience function to
-    generate a simple hidden input field. It does not accept any arguments
-    since it uses the ``bottle.request`` object to obtain the token.
+    Generate a hidden input using ``csrf.token_name`` and ``request.csrf_token``.
 
-    If the handler in which this function is invoked is not decorated with
-    :py:func:`~csrf_token`, an ``AttributeError`` will be raised.
-
+    :raises AttributeError: If ``request.csrf_token`` has not been set for
+        the current request.
     :returns:   HTML markup for hidden CSRF token field
     """
     _, token_name, _, _ = get_conf()

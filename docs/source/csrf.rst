@@ -1,8 +1,18 @@
 CSRF protection (``bottle_utils.csrf``)
 =======================================
 
-This module contains decorators and functions for facilitating `CSRF 
-<http://en.wikipedia.org/wiki/Cross-site_request_forgery>`_ protection.
+This module uses a signed double-submit cookie to protect forms against
+cross-site request forgery (CSRF). The browser sends a signed cookie and
+the form submits the token in a hidden field. Bottle verifies the cookie
+signature before the decorator compares the two token values.
+
+The module does not automatically bind tokens to an authenticated session.
+If an attacker can inject a valid signed cookie into another user's browser
+and supply the matching form token, the check can succeed across sessions.
+Applications exposed to cookie injection should use protection that binds
+tokens to the current session, as recommended in the
+`OWASP CSRF Prevention Cheat Sheet
+<https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html>`_.
 
 App configuration
 -----------------
@@ -103,45 +113,58 @@ Token format
 ------------
 
 New tokens use 32 random bytes from Python's ``secrets`` module. Each
-token is a string of 64 lowercase hexadecimal characters. Existing signed
-cookies containing text or legacy ASCII byte tokens remain valid under
-the same signing key. Reused byte tokens are saved as text on GET.
-Empty tokens, non-ASCII tokens and values of other types are rejected.
-GET requests replace unusable tokens. POST requests compare nonempty
-ASCII tokens with ``hmac.compare_digest()`` and reject invalid input with
-HTTP 403.
+token is a string of 64 lowercase hexadecimal characters. The decorators
+also accept existing nonempty ASCII tokens stored as text or legacy bytes
+in a cookie signed with the same key. GET requests save reused byte tokens
+as text and replace unusable tokens.
+
+On POST, the decorator rejects missing, empty, non-ASCII or incorrectly
+typed tokens with HTTP 403. It compares nonempty ASCII tokens using
+``hmac.compare_digest()`` to avoid short-circuiting on differences in
+their contents. This applies only to the comparison. Parsing, validation
+and the rest of the request do not have a constant-time guarantee.
 
 
-Caveat
-------
+Token lifetime and multiple tabs
+--------------------------------
 
-As with most common CSRF protection schemes, decorators in this module will
-prevent the user from opening two forms and submitting them one after the
-other. This also applies to cases where forms are fetched from server side
-using XHR.
+``csrf.expires`` controls the cookie's maximum age in the browser. Reusing
+a token on GET refreshes that age. The server does not track when tokens
+were issued, enforce an expiration deadline or record which tokens have
+been used. Rotation does not guarantee single use. A previously issued
+signed cookie and its matching form token can still pass validation
+together while the signing key remains valid.
 
-Every form must have a token, and a token must match the one in the cookie.
-However, there is only one cookie for the whole site. When you submit a form,
-the token in the cookie is replaced with a new one, making tokens in any of the
-previously opened forms invalid. The result is that form submission results in
-an HTTP 403 response (Forbidden).
+Forms sharing the same cookie can affect each other, including forms
+loaded by JavaScript. For example:
 
-If the signed cookie is valid but the form token is missing or does not
-match, the 403 response deletes the cookie. For example, submitting a
-stale form in a second tab deletes the new cookie issued to the first
-tab. Reload any open forms that share this cookie before submitting them
-again. A missing cookie or an invalid signature still results in a 403
-response without a deletion header.
-
-You need to decide whether you can live with this behavior before using this
-module. In case of XHR, consolidating different forms into a single form or
-fetching tokens separately may be viable solutions.
+1. Two tabs load forms with the same token.
+2. The first tab submits its form. Once the browser stores the replacement
+   cookie, the second tab's form contains a stale token.
+3. Submitting the stale form returns HTTP 403 and normally clears the
+   replacement cookie. Reload forms that share the cookie before retrying.
 
 
-.. note::
-    A possible workaround for applications loading forms (and tokens) using XHR
-    would be to reload all tokens on the page whenever one of the forms is
-    submitted.
+Response handling
+-----------------
+
+The decorators set cookies on Bottle's current response. On GET,
+``csrf_token`` also sets ``Cache-Control`` to discourage caching the form.
+Returning a separate ``bottle.HTTPResponse`` can discard both headers,
+leaving the browser without the cookie needed to submit the form.
+
+On POST, ``csrf_protect`` prepares the replacement cookie after the CSRF
+check succeeds and before the handler runs. A normal return or
+``bottle.redirect()`` preserves the update. Calling ``bottle.abort()`` or
+returning a separate response can discard it. The HTTP status alone does
+not determine whether the browser receives the new cookie.
+
+When the cookie contains a valid token but the submitted token is missing
+or incorrect, the decorator sets a deletion cookie on the 403 error.
+A custom 403 handler that returns a string preserves this header. Returning
+a separate ``bottle.HTTPResponse`` can discard it. A missing cookie or
+invalid signature results in a 403 without a deletion header.
+
 
 Functions and decorators
 ------------------------
