@@ -8,9 +8,11 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
+from http.cookies import SimpleCookie
 from unittest import mock
 
 import bottle
+import pytest
 from webtest import TestApp
 
 from bottle_utils.csrf import *
@@ -146,50 +148,21 @@ def test_protect_no_token(abort, request, get_conf):
     abort.assert_called_once_with(403, mock.ANY)
 
 
+@pytest.mark.parametrize('submitted', [None, b'abd'], ids=['missing', 'mismatch'])
 @mock.patch(MOD + 'get_conf')
-@mock.patch(MOD + 'response')
 @mock.patch(MOD + 'request')
-@mock.patch(MOD + 'abort')
-def test_protect_no_form_token(abort, request, response, get_conf):
+def test_protect_invalid_form_token(request, get_conf, submitted):
     get_conf.return_value = MOCK_CONF
     request.get_cookie.return_value = b'abc'
-    request.forms.get.return_value = None
-    abort.side_effect = bottle.HTTPResponse
+    request.forms.get.return_value = submitted
     handler = mock.Mock()
     handler.__name__ = 'foo'
-    handler = csrf_protect(handler)
-    try:
-        handler()
-        assert False, 'Should have raised HTTPResponse'
-    except bottle.HTTPResponse:
-        pass
-    response.delete_cookie.assert_called_once_with(MOCK_CONF[1], path=mock.ANY,
-                                                   secret=mock.ANY,
-                                                   max_age=mock.ANY)
-    abort.assert_called_once_with(403, mock.ANY)
-
-
-@mock.patch(MOD + 'get_conf')
-@mock.patch(MOD + 'response')
-@mock.patch(MOD + 'request')
-@mock.patch(MOD + 'abort')
-def test_protect_token_mismatch(abort, request, response, get_conf):
-    get_conf.return_value = MOCK_CONF
-    request.get_cookie.return_value = b'abc'
-    request.forms.get.return_value = b'abd'
-    abort.side_effect = bottle.HTTPResponse
-    handler = mock.Mock()
-    handler.__name__ = 'foo'
-    handler = csrf_protect(handler)
-    try:
-        handler()
-        assert False, 'Should have raised HTTPResponse'
-    except bottle.HTTPResponse:
-        pass
-    response.delete_cookie.assert_called_once_with(MOCK_CONF[1], path=mock.ANY,
-                                                   secret=mock.ANY,
-                                                   max_age=mock.ANY)
-    abort.assert_called_once_with(403, mock.ANY)
+    with pytest.raises(bottle.HTTPError) as exc:
+        csrf_protect(handler)()
+    handler.assert_not_called()
+    assert exc.value.status_code == 403
+    assert exc.value.body == 'The form you submitted is invalid or has expired'
+    assert_deleted_cookie(exc.value.headerlist, 'bar', '/foo/bar')
 
 
 @mock.patch(MOD + 'get_conf')
@@ -261,3 +234,128 @@ def test_csrf_subdirectory_cookie():
     assert accepted.text == 'success'
     assert 'Path=/sub' in accepted.headers['Set-Cookie'].split('; ')
     client.post('/sub/submit', data, status=403)
+
+
+def assert_deleted_cookie(headers, name, path):
+    values = [v for k, v in headers if k.lower() == 'set-cookie']
+    assert len(values) == 1
+    cookie = SimpleCookie(values[0])[name]
+    assert cookie.value == ''
+    assert cookie['path'] == path
+    assert cookie['max-age'] == '-1'
+    assert cookie['expires'] == 'Thu, 01 Jan 1970 00:00:00 GMT'
+
+
+def csrf_client(path='/', name=CSRF_TOKEN, custom_error=False):
+    app = bottle.Bottle()
+    app.config.update({'csrf.secret': 'test-secret', 'csrf.path': path,
+                       'csrf.token_name': name})
+
+    @app.get('/sub/form')
+    @csrf_token
+    def form():
+        return request.csrf_token
+
+    @app.post('/sub/submit')
+    @csrf_protect
+    def submit():
+        return request.csrf_token
+
+    @app.post('/sub/redirect')
+    @csrf_protect
+    def redirect_after_submit():
+        bottle.redirect('/sub/form', code=303)
+
+    if custom_error:
+        @app.error(403)
+        def forbidden(error):
+            return 'Custom: ' + error.body
+
+    return TestApp(app)
+
+
+@pytest.mark.parametrize(('path', 'name'), [('/', CSRF_TOKEN), ('/sub', 'custom')])
+@pytest.mark.parametrize('submitted', [None, '', 'invalid'])
+def test_invalid_form_deletes_cookie(path, name, submitted):
+    client = csrf_client(path, name)
+    client.set_cookie('unrelated', 'keep')
+    unrelated = client.cookies['unrelated']
+    original = client.get('/sub/form').text
+    assert name in client.cookies
+    data = {} if submitted is None else {name: submitted}
+    res = client.post('/sub/submit', data, status=403)
+    assert_deleted_cookie(res.headerlist, name, path)
+    assert client.cookies == {'unrelated': unrelated}
+    assert client.get('/sub/form').text != original
+    assert name in client.cookies
+
+
+def test_custom_forbidden_handler_keeps_deletion():
+    client = csrf_client(custom_error=True)
+    client.get('/sub/form')
+    res = client.post('/sub/submit', {}, status=403)
+    assert res.text == 'Custom: The form you submitted is invalid or has expired'
+    assert_deleted_cookie(res.headerlist, CSRF_TOKEN, '/')
+    assert CSRF_TOKEN not in client.cookies
+
+
+def test_missing_or_invalid_signature_does_not_delete_cookie():
+    client = csrf_client()
+    res = client.post('/sub/submit', {CSRF_TOKEN: 'invalid'}, status=403)
+    assert 'Set-Cookie' not in res.headers
+    token = client.get('/sub/form').text
+    cookie = next(iter(client.cookiejar))
+    cookie.value = cookie.value.replace('!', '!X', 1)
+    res = client.post('/sub/submit', {CSRF_TOKEN: token}, status=403)
+    assert 'Set-Cookie' not in res.headers
+    assert CSRF_TOKEN in client.cookies
+    assert client.get('/sub/form').text != token
+
+
+def test_stale_tab_deletes_rotated_cookie():
+    client = csrf_client()
+    first = client.get('/sub/form').text
+    second = client.get('/sub/form').text
+    assert first == second
+    rotated = client.post('/sub/submit', {CSRF_TOKEN: first}).text
+    assert rotated != first
+    assert client.get('/sub/form').text == rotated
+    res = client.post('/sub/submit', {CSRF_TOKEN: second}, status=403)
+    assert_deleted_cookie(res.headerlist, CSRF_TOKEN, '/')
+    assert CSRF_TOKEN not in client.cookies
+    client.post('/sub/submit', {CSRF_TOKEN: rotated}, status=403)
+    assert client.get('/sub/form').text != rotated
+
+
+def test_redirect_keeps_rotated_cookie():
+    client = csrf_client()
+    original = client.get('/sub/form').text
+    res = client.post('/sub/redirect', {CSRF_TOKEN: original}, status=303)
+    assert CSRF_TOKEN in client.cookies
+    assert res.follow().text != original
+
+
+@pytest.mark.parametrize('reuse_on_get', [False, True])
+def test_signed_legacy_bytes_cookie(reuse_on_get):
+    client = csrf_client()
+    token = 'a' * 64
+
+    @client.app.get('/legacy')
+    def legacy():
+        with pytest.warns(DeprecationWarning,
+                          match='Pickling of arbitrary objects into cookies is deprecated'):
+            response.set_cookie(CSRF_TOKEN, token.encode('ascii'),
+                                secret='test-secret', path='/')
+        return 'ok'
+
+    @client.app.get('/type')
+    def cookie_type():
+        return type(request.get_cookie(CSRF_TOKEN, secret='test-secret')).__name__
+
+    client.get('/legacy')
+    assert client.get('/type').text == 'bytes'
+    if reuse_on_get:
+        assert client.get('/sub/form').text == token
+        assert client.get('/type').text == 'str'
+    assert client.post('/sub/submit', {CSRF_TOKEN: token}).text != token
+    assert client.get('/type').text == 'str'

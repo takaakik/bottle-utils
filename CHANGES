@@ -1,4 +1,7 @@
 Unreleased
+  - Fix CSRF cookie deletion on HTTP 403 when the form token is missing
+    or mismatched. Submitting a stale form in another tab now clears the
+    current cookie. Reload forms that share it before submitting again.
   - Fix double encoding of query keys and values in quoted_url and
     i18n_url. Pass unquoted text, including literal percent signs.
   - QueryDict now decodes percent-encoded keys and values as UTF-8 and

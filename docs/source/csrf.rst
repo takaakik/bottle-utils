@@ -46,7 +46,14 @@ Every form must have a token, and a token must match the one in the cookie.
 However, there is only one cookie for the whole site. When you submit a form,
 the token in the cookie is replaced with a new one, making tokens in any of the
 previously opened forms invalid. The result is that form submission results in
-a HTTP 403 response (not authorized).
+an HTTP 403 response (Forbidden).
+
+If the signed cookie is valid but the form token is missing or does not
+match, the 403 response deletes the cookie. For example, submitting a
+stale form in a second tab deletes the new cookie issued to the first
+tab. Reload any open forms that share this cookie before submitting them
+again. A missing cookie or an invalid signature still results in a 403
+response without a deletion header.
 
 You need to decide whether you can live with this behavior before using this
 module. In case of XHR, consolidating different forms into a single form or

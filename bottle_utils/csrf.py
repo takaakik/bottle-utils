@@ -3,6 +3,7 @@ import hashlib
 import functools
 
 from bottle import request, response, abort
+from bottle import HTTPError as _HTTPError
 
 from .html import HIDDEN
 from .common import to_unicode
@@ -135,9 +136,10 @@ def csrf_protect(func):
             abort(403, 'The form you submitted is invalid or has expired')
         form_token = request.forms.get(token_name)
         if to_unicode(form_token) != to_unicode(token):
-            response.delete_cookie(token_name, path=path, secret=secret,
-                                   max_age=expires)
-            abort(403, 'The form you submitted is invalid or has expired')
+            error = _HTTPError(
+                403, 'The form you submitted is invalid or has expired')
+            error.delete_cookie(token_name, path=path)
+            raise error
         generate_csrf_token()
         return func(*args, **kwargs)
     return wrapper
