@@ -95,6 +95,12 @@ Flash accepts only ``str`` messages. It encodes the UTF-8 text with URL-safe
 Base64 and signs the cookie with HMAC-SHA256. Signing does not encrypt the
 message. Keep sensitive information out of Flash cookies.
 
+With the default cookie name (``_flash``), a message can contain up to
+2,810 UTF-8 bytes. Multibyte characters reduce the number of characters
+that fit. The limit accounts for the cookie name, format and signature
+within Bottle's 3,800-character allowance for the name and value. Oversized
+messages raise ``ValueError`` without replacing the current message.
+
 The plugin verifies the cookie before the handler runs. Invalid cookies
 produce an empty message and are scheduled for deletion. For valid cookies,
 evaluating the :py:class:`~bottle_utils.lazy.Lazy` object schedules deletion.

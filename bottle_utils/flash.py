@@ -12,6 +12,9 @@ ROOT = '/'
 
 # Bottle limits the combined name and value to 3800 characters.
 _COOKIE_LIMIT = 3800
+# Each unpadded Base64 character carries six bits of the SHA-256 digest.
+_SIGNATURE_LENGTH = (256 + 5) // 6
+_SIZE_ERROR = 'Flash message does not fit into a cookie'
 _BOOLEAN_VALUES = {
     'true': True, 'yes': True, 'on': True, '1': True,
     'false': False, 'no': False, 'off': False, '0': False,
@@ -118,10 +121,18 @@ def set_message(msg):
     secret = _get_secret()
     if not isinstance(msg, str):
         raise TypeError('Flash messages must be strings')
-    payload = _encode(msg.encode('utf-8'))
+    # Exclude both separators. Four Base64 characters hold three bytes.
+    available = _COOKIE_LIMIT - len(MESSAGE_KEY) - len('v1..') - _SIGNATURE_LENGTH
+    max_bytes = available * 3 // 4
+    if len(msg) > max_bytes:
+        raise ValueError(_SIZE_ERROR)
+    data = msg.encode('utf-8')
+    if len(data) > max_bytes:
+        raise ValueError(_SIZE_ERROR)
+    payload = _encode(data)
     value = f'v1.{payload}.{_signature(payload, secret)}'
     if len(MESSAGE_KEY) + len(value) > _COOKIE_LIMIT:
-        raise ValueError('Flash message does not fit into a cookie')
+        raise ValueError(_SIZE_ERROR)
     # Clear expiry attributes left by an earlier deletion on this response.
     response.set_cookie(MESSAGE_KEY, value, max_age='', expires='',
                         **_cookie_options())

@@ -289,15 +289,73 @@ def test_no_pickle(client):
     assert not hasattr(flash, 'SECRET')
 
 
-def test_maximum_size(client):
-    message = 'a' * 2810
+@pytest.mark.parametrize('message', [
+    'a' * 2809, 'a' * 2810, '日' * 936, '日' * 936 + 'aa',
+    '🙂' * 702, '🙂' * 702 + 'aa', 'a日🙂' * 351 + 'ab',
+], ids=['ascii-below', 'ascii-max', 'ja-below', 'ja-max',
+        'emoji-below', 'emoji-max', 'mixed-max'])
+def test_maximum_size(client, message):
     save(client, message)
+    payload = base64.urlsafe_b64encode(message.encode()).rstrip(b'=').decode()
+    assert client.cookies[flash.MESSAGE_KEY] == signed_value(payload)
     assert client.get('/sub/read').text == message
+
+
+def test_custom_cookie_size(client, monkeypatch):
+    # Four additional name characters leave room for three fewer bytes.
+    monkeypatch.setattr(flash, 'MESSAGE_KEY', '_flash_msg')
+    save(client, 'a' * 2807)
+    assert client.get('/sub/read').text == 'a' * 2807
+
+
+def test_string_subclass(app, client):
+    class Text(str):
+        pass
+
+    @app.post('/text')
+    def send():
+        bottle.response.flash(Text('日本🙂'))
+
+    client.post('/text')
+    assert client.get('/sub/read').text == '日本🙂'
+
+
+@pytest.mark.parametrize('char, count, key', [
+    ('a', 2811, '_flash'), ('日', 937, '_flash'), ('🙂', 703, '_flash'),
+    ('a', 1_000_000, '_flash'), ('日', 1_000_000, '_flash'),
+    ('a', 2808, '_flash_msg'),
+])
+def test_oversize_before_encoding(app, client, monkeypatch, char, count, key):
+    monkeypatch.setattr(flash, 'MESSAGE_KEY', key)
+
+    class OversizedText(str):
+        def encode(self, *args, **kwargs):
+            if count > 2810:
+                pytest.fail('Oversized character count reached UTF-8 encoding')
+            return super().encode(*args, **kwargs)
+
+    message = OversizedText(char * count)
+
+    @app.post('/replace')
+    def replace():
+        with (patch.object(flash, '_encode', wraps=flash._encode) as encode,
+              patch('hmac.digest', wraps=hmac.digest) as digest):
+            with pytest.raises(ValueError, match='^Flash message does not fit into a cookie$'):
+                bottle.response.flash(message)
+            encode.assert_not_called()
+            digest.assert_not_called()
+        assert bottle.request._message == 'keep'
+
+    save(client, 'keep')
+    previous = client.cookies[key]
+    assert 'Set-Cookie' not in client.post('/replace').headers
+    assert client.cookies[key] == previous
+    assert client.get('/sub/read').text == 'keep'
 
 
 @pytest.mark.parametrize('bad, error', [
     (b'bytes', TypeError), (None, TypeError), (12, TypeError),
-    ('a' * 2811, ValueError), ('日' * 937, ValueError), ('\ud800', ValueError),
+    ('a' * 2811, ValueError), ('日' * 937, ValueError), ('\ud800', UnicodeEncodeError),
 ], ids=['bytes', 'none', 'integer', 'oversize', 'unicode-size', 'surrogate'])
 def test_failed_save_preserves_message(app, client, bad, error):
     @app.post('/replace')
