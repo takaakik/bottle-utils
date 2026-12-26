@@ -501,6 +501,103 @@ def test_query_set_chaining():
     assert str(q) in ['a=0&a=2', 'a=2&a=0']
 
 
+def test_quote_dict_preserves_quoted_pairs():
+    mapping = {'日': 'a/b %'}
+    expected = [('%E6%97%A5', 'a/b%20%25')]
+    assert list(mod.quote_dict(mapping).allitems()) == expected
+    multi = bottle.MultiDict(mapping)
+    multi.append('日', 'é')
+    assert list(mod.quote_dict(multi).allitems()) == expected + [
+        ('%E6%97%A5', '%C3%A9')]
+
+
+def build_url(rule, params, *, route='target', script_name=''):
+    app = bottle.Bottle()
+    app.router.add_filter('upper', lambda conf: ('.+', None, str.upper))
+    app.router.add_filter('raw', lambda conf: ('.+', None, lambda v: v + conf))
+    app.get(rule, name='target')(lambda **kwargs: 'ok')
+
+    @app.get('/build')
+    def build():
+        return mod.quoted_url(route, **params)
+
+    return webtest.TestApp(app).get(
+        '/build', extra_environ={'SCRIPT_NAME': script_name}).text
+
+
+@pytest.mark.parametrize(('value', 'encoded'), [
+    ('日本語', '%E6%97%A5%E6%9C%AC%E8%AA%9E'),
+    ('한국어', '%ED%95%9C%EA%B5%AD%EC%96%B4'),
+    ('中文', '%E4%B8%AD%E6%96%87'),
+    ('café', 'caf%C3%A9'),
+    ('🍣', '%F0%9F%8D%A3'),
+    ('a b', 'a%20b'),
+    ('a/b', 'a%2Fb'),
+    ('a+b', 'a%2Bb'),
+    ('%', '%25'),
+    ('%20', '%2520'),
+    ('%2F', '%252F'),
+    ('%25', '%2525'),
+    ('100%', '100%25'),
+    ('%FF', '%25FF'),
+    ('?#&=', '%3F%23%26%3D'),
+    ('', ''),
+])
+def test_quoted_url_query(value, encoded):
+    url = build_url('/search', {'q': value})
+    assert url == '/search?q=' + encoded
+    assert mod.QueryDict(urlparse.urlsplit(url).query)['q'] == value
+
+
+def test_quoted_url_unicode_key():
+    assert build_url('/search', {'日本': 'café'}) == (
+        '/search?%E6%97%A5%E6%9C%AC=caf%C3%A9')
+
+
+@pytest.mark.parametrize(('rule', 'params', 'path'), [
+    ('/d/<v>', {'v': '日 %2F?#'}, '/d/%E6%97%A5%20%252F%3F%23'),
+    ('/n/<v:int>', {'v': '007'}, '/n/7'),
+    ('/f/<v:float>', {'v': '1.20'}, '/f/1.2'),
+    ('/p/<v:path>', {'v': 'a/b'}, '/p/a/b'),
+    ('/r/<v:re:[a-z]+>', {'v': 'abc'}, '/r/abc'),
+    ('/a/<:int>', {'anon0': 3}, '/a/3'),
+    ('/u/<v:upper>', {'v': 'ab é'}, '/u/AB%20%C3%A9'),
+])
+def test_quoted_url_routes(rule, params, path):
+    assert build_url(rule, params) == path
+    assert build_url(rule, dict(params, q='日'), route=rule,
+                     script_name='/sub') == '/sub' + path + '?q=%E6%97%A5'
+
+
+@pytest.mark.parametrize(('suffix', 'expected'), [
+    ('?extra', '/d/a?extra?q=%C3%A9'),
+    ('#tag%25', '/d/a#tag%25?q=%25C3%25A9'),
+])
+def test_quoted_url_raw_filter_delimiters(suffix, expected):
+    # A raw delimiter from the filter already changes the URL structure.
+    rule = '/d/<v:raw:' + suffix + '>'
+    assert build_url(rule, {'v': 'a', 'q': 'é'}) == expected
+
+
+def test_quoted_url_request_round_trip():
+    app = bottle.Bottle()
+
+    @app.get('/detail/<word>', name='detail')
+    def detail(word):
+        query = mod.QueryDict(bottle.request.query_string)
+        return dict(word=word, q=bottle.request.query.getunicode('q'),
+                    parsed=query['q'])
+
+    @app.get('/build')
+    def build():
+        return mod.quoted_url('detail', word='日', q='韓%2F')
+
+    client = webtest.TestApp(app)
+    url = client.get('/build').text
+    assert url == '/detail/%E6%97%A5?q=%E9%9F%93%252F'
+    assert client.get(url).json == dict(word='日', q='韓%2F', parsed='韓%2F')
+
+
 def test_to_qs():
     q = mod.QueryDict('a=1')
     assert q.to_qs() == '?a=1'

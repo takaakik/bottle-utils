@@ -696,8 +696,16 @@ def quote_dict(mapping):
 
 
 def quoted_url(route, **params):
-    """Return matching URL with it's query parameters quoted."""
-    return request.app.get_url(route, **quote_dict(params))
+    """Build a URL from unquoted path and query parameters.
+
+    Custom route filters must escape literal question marks and hash signs
+    in their output to keep them part of the path.
+    """
+    url = request.app.get_url(route, **quote_dict(params))
+    location, hash_mark, fragment = url.partition('#')
+    path, sep, query = location.partition('?')
+    # Bottle escapes the percent signs in pre-quoted query parameters.
+    return path + sep + query.replace('%25', '%') + hash_mark + fragment
 
 
 def full_url(path='', with_scheme=False):

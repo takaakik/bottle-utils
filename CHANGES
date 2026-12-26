@@ -1,4 +1,6 @@
 Unreleased
+  - Fix double encoding of query keys and values in quoted_url and
+    i18n_url. Pass unquoted text, including literal percent signs.
   - QueryDict now decodes percent-encoded keys and values as UTF-8 and
     treats individual undecodable bytes as Latin-1. Equivalent key spellings
     share all values in input order. Output always uses UTF-8.

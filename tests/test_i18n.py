@@ -10,6 +10,9 @@ Licensed under BSD license. See ``LICENSE`` file in the source directory.
 
 from unittest import mock
 
+import bottle
+import webtest
+
 import bottle_utils.i18n as mod
 
 MOD = 'bottle_utils.i18n.'
@@ -166,6 +169,25 @@ def test_i18n_url_locale_override(req, quoted_url):
     req.locale = 'en'
     s = mod.i18n_url('foo', bar=2, locale='es')
     assert s == '/es/foo/2/'
+
+
+def test_i18n_url_with_encoded_query():
+    app = bottle.Bottle()
+    app.get('/detail/<word>', name='detail')(lambda word: word)
+
+    @app.get('/build')
+    def build():
+        bottle.request.locale = 'ja'
+        args = dict(word='é', q='日')
+        suffix = '/sub/detail/%C3%A9?q=%E6%97%A5'
+        current = mod.i18n_url('detail', **args)
+        override = mod.i18n_url('detail', locale='fr', **args)
+        return dict(current=current == '/ja' + suffix,
+                    override=override == '/fr' + suffix)
+
+    response = webtest.TestApp(app).get(
+        '/build', extra_environ={'SCRIPT_NAME': '/sub'})
+    assert response.json == dict(current=True, override=True)
 
 
 def test_api_version():
