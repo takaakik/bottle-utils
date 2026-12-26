@@ -91,7 +91,12 @@ def set_message(msg):
     max_bytes = available * 3 // 4
     if len(msg) > max_bytes:
         raise ValueError(_SIZE_ERROR)
-    data = msg.encode('utf-8')
+    try:
+        data = msg.encode('utf-8')
+    except UnicodeEncodeError:
+        data = None
+    if data is None:
+        raise ValueError('Flash message must be UTF-8 encodable')
     if len(data) > max_bytes:
         raise ValueError(_SIZE_ERROR)
     payload = _encode(data)

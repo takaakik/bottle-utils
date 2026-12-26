@@ -13,7 +13,9 @@ def _secret_bytes(value, key):
     try:
         return value.encode('utf-8')
     except UnicodeEncodeError:
-        raise ValueError(f'{key} must be UTF-8 encodable') from None
+        pass
+    # Raise outside the handler so the original exception cannot retain the key.
+    raise ValueError(f'{key} must be UTF-8 encodable')
 
 
 def _cookie_bool(value, key):

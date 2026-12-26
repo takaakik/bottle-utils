@@ -378,7 +378,7 @@ def test_oversize_before_encoding(app, client, monkeypatch, char, count, key):
 
 @pytest.mark.parametrize('bad, error', [
     (b'bytes', TypeError), (None, TypeError), (12, TypeError),
-    ('a' * 2811, ValueError), ('日' * 937, ValueError), ('\ud800', UnicodeEncodeError),
+    ('a' * 2811, ValueError), ('日' * 937, ValueError), ('\ud800', ValueError),
     ('a' * 2810 + '\ud800', ValueError),
 ], ids=['bytes', 'none', 'integer', 'oversize', 'unicode-size', 'surrogate',
         'oversize-surrogate'])
@@ -388,8 +388,9 @@ def test_failed_save_preserves_message(app, client, bad, error):
         bottle.response.flash('keep')
         with pytest.raises(error) as exc:
             bottle.response.flash(bad)
-        # UnicodeEncodeError is itself a ValueError.
-        if error is ValueError:
+        if bad == '\ud800':
+            assert str(exc.value) == 'Flash message must be UTF-8 encodable'
+        elif error is ValueError:
             assert str(exc.value) == 'Flash message does not fit into a cookie'
         assert bottle.request._message == 'keep'
 
@@ -615,3 +616,35 @@ def test_cookie_settings_are_independent(app, client, settings, csrf_flags, flas
         cookie = cookies[name]
         assert (bool(cookie['secure']), bool(cookie['httponly']),
                 cookie['samesite'].lower()) == flags
+
+
+@pytest.mark.parametrize('target', ['Flash message', 'flash.secret', 'csrf.secret'])
+@pytest.mark.parametrize('debug', [False, True])
+def test_utf8_error_privacy(app, client, monkeypatch, target, debug):
+    monkeypatch.setattr(bottle, 'DEBUG', debug)
+    marker = 'sample-' + target.replace(' ', '-')
+    invalid = marker + '\ud800'
+    if target != 'Flash message':
+        app.config[target] = invalid
+
+    @app.get('/invalid')
+    def invalid_input():
+        if target == 'csrf.secret':
+            csrf.get_conf()
+        else:
+            bottle.response.flash(invalid if target == 'Flash message' else 'ok')
+
+    result = client.get('/invalid', status=500, expect_errors=True)
+    assert marker not in result.text
+    assert marker not in result.errors
+
+    app.config['catchall'] = False
+    with pytest.raises(ValueError) as caught:
+        client.get('/invalid')
+    error = caught.value
+    assert type(error) is ValueError
+    assert error.args == (f'{target} must be UTF-8 encodable',)
+    assert marker not in str(error)
+    assert marker not in repr(error)
+    assert error.__context__ is None
+    assert error.__cause__ is None
