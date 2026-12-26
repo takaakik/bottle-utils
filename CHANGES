@@ -1,4 +1,10 @@
 Unreleased
+  - Reject invalid csrf.secret settings with ValueError. Keys must be
+    non-blank bytes or UTF-8 encodable text. Missing keys still raise
+    KeyError. Existing valid keys are used unchanged.
+  - Compare CSRF tokens with hmac.compare_digest. Reject empty, non-ASCII
+    and non-string tokens, while accepting legacy ASCII bytes. Replace
+    invalid tokens on GET and return HTTP 403 on invalid submissions.
   - Generate CSRF tokens with secrets.token_hex(32). Keep the 64-character
     lowercase hexadecimal format and accept existing signed cookies.
     The csrf module no longer re-exports os or hashlib.

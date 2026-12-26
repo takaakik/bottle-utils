@@ -8,6 +8,7 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
+import hmac
 import re
 from http.cookies import SimpleCookie
 from unittest import mock
@@ -375,3 +376,111 @@ def test_signed_legacy_cookie(reuse_on_get, stored_type):
         assert client.get('/type').text == 'str'
     assert client.post('/sub/submit', {CSRF_TOKEN: token}).text != token
     assert client.get('/type').text == 'str'
+
+
+@pytest.mark.parametrize('secret', [
+    None, '', b'', ' ', '\t\n', '　', b' \t', 0, 1, -1, 1.5, False, True,
+    [], {}, bytearray(b'private'), 'private\ud800',
+])
+@mock.patch(MOD + 'request')
+def test_invalid_secret(request, secret):
+    request.app.config = {'csrf.secret': secret}
+    with pytest.raises(ValueError) as exc:
+        get_conf()
+    assert str(exc.value) in (
+        'csrf.secret must be a non-blank str or bytes',
+        'csrf.secret must be UTF-8 encodable',
+    )
+
+
+@pytest.mark.parametrize('secret', [
+    'x', b'x', '日本語', b'\xff\x00', ' key ', b' key ',
+])
+def test_secret_preserved_for_signed_cookie(secret):
+    client = csrf_client()
+    client.app.config['csrf.secret'] = secret
+
+    @client.app.get('/check')
+    def check():
+        assert get_conf()[0] is secret
+        return request.get_cookie(CSRF_TOKEN, secret=secret)
+
+    token = client.get('/sub/form').text
+    assert client.get('/check').text == token
+    rotated = client.post('/sub/submit', {CSRF_TOKEN: token}, status=200).text
+    cookie = next(iter(client.cookiejar))
+    cookie.value = cookie.value.replace('!', '!X', 1)
+    client.post('/sub/submit', {CSRF_TOKEN: rotated}, status=403)
+
+
+@pytest.mark.parametrize('stored', ['abc', b'abc'])
+@pytest.mark.parametrize('submitted', ['abc', b'abc', 'abd', b'abd'])
+@mock.patch(MOD + 'generate_csrf_token')
+@mock.patch(MOD + 'get_conf', return_value=MOCK_CONF)
+@mock.patch(MOD + 'request')
+def test_compare_ascii_tokens(request, get_conf, generate, stored, submitted):
+    request.get_cookie.return_value = stored
+    request.forms.get.return_value = submitted
+    handler = csrf_protect(lambda: 'ok')
+    text = submitted.decode('ascii') if isinstance(submitted, bytes) else submitted
+    with mock.patch('hmac.compare_digest', wraps=hmac.compare_digest) as compare:
+        if text == 'abc':
+            assert handler() == 'ok'
+            generate.assert_called_once_with()
+        else:
+            with pytest.raises(bottle.HTTPError) as exc:
+                handler()
+            assert exc.value.status_code == 403
+            generate.assert_not_called()
+        compare.assert_called_once_with(text, 'abc')
+
+
+@pytest.mark.parametrize('value', [
+    None, '', b'', '日', '🍣', '\udcff', b'\xff', b'\xc3\x28', 123, [], {},
+    bytearray(b'abc'), object(),
+])
+@mock.patch(MOD + 'get_conf', return_value=MOCK_CONF)
+@mock.patch(MOD + 'request')
+def test_invalid_form_token_types(request, get_conf, value):
+    request.get_cookie.return_value = 'abc'
+    request.forms.get.return_value = value
+    with pytest.raises(bottle.HTTPError) as exc:
+        csrf_protect(lambda: 'ok')()
+    assert exc.value.status_code == 403
+    assert_deleted_cookie(exc.value.headerlist, 'bar', '/foo/bar')
+
+
+@pytest.mark.parametrize('body', ['custom=%E6%97%A5', 'custom=%FF%C3%28'])
+def test_non_ascii_form_body(body):
+    client = csrf_client('/sub', 'custom')
+    client.get('/sub/form')
+    res = client.post('/sub/submit', body, status=403,
+                      content_type='application/x-www-form-urlencoded')
+    assert_deleted_cookie(res.headerlist, 'custom', '/sub')
+    assert 'custom' not in client.cookies
+
+
+@pytest.mark.parametrize('value', ['日', b'\xff', 123, '', b''])
+def test_invalid_signed_token(value):
+    client = csrf_client()
+
+    @client.app.get('/seed')
+    def seed():
+        if isinstance(value, str):
+            response.set_cookie(CSRF_TOKEN, value, secret='test-secret', path='/')
+        else:
+            with pytest.warns(DeprecationWarning,
+                              match='Pickling of arbitrary objects into cookies is deprecated'):
+                response.set_cookie(CSRF_TOKEN, value, secret='test-secret', path='/')
+        return 'ok'
+
+    client.get('/seed')
+    res = client.post('/sub/submit', {CSRF_TOKEN: '123'}, status=403)
+    if value:
+        assert_deleted_cookie(res.headerlist, CSRF_TOKEN, '/')
+    else:
+        assert 'Set-Cookie' not in res.headers
+    client.get('/seed')
+    token = client.get('/sub/form').text
+    assert re.fullmatch(r'[0-9a-f]{64}', token)
+    assert client.get('/sub/form').text == token

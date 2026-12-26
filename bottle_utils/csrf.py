@@ -1,4 +1,5 @@
 import functools
+import hmac as _hmac
 import secrets as _secrets
 
 from bottle import request, response, abort
@@ -15,14 +16,19 @@ ENCODING = 'latin1'
 
 def get_conf():
     """
-    Return parsed configruation options. This function obtains the
-    configuration from ``bottle.request.app.config`` object which is expected
-    to be a dictionary-like object.
+    Read CSRF settings from ``bottle.request.app.config``.
 
-    This function raises ``KeyError`` if configuration misses
+    Raise ``KeyError`` for a missing secret or ``ValueError`` for an invalid one.
     """
     conf = request.app.config
     csrf_secret = conf['csrf.secret']
+    if not isinstance(csrf_secret, (str, bytes)) or not csrf_secret.strip():
+        raise ValueError('csrf.secret must be a non-blank str or bytes')
+    if isinstance(csrf_secret, str):
+        try:
+            csrf_secret.encode('utf-8')
+        except UnicodeEncodeError:
+            raise ValueError('csrf.secret must be UTF-8 encodable') from None
     csrf_token_name = str(conf.get('csrf.token_name', CSRF_TOKEN))
     csrf_path = to_unicode(conf.get('csrf.path', ROOT), ENCODING)
     try:
@@ -47,6 +53,13 @@ def generate_csrf_token():
     response.set_cookie(token_name, token, path=path,
                         secret=secret, max_age=expires)
     request.csrf_token = token
+
+
+def _ascii_token(value):
+    """Return ASCII text for current and legacy tokens, or None if invalid."""
+    if not isinstance(value, (str, bytes)) or not value.isascii():
+        return None
+    return value.decode('ascii') if isinstance(value, bytes) else value
 
 
 def csrf_token(func):
@@ -81,10 +94,8 @@ def csrf_token(func):
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         secret, token_name, path, expires = get_conf()
-        token = request.get_cookie(token_name, secret=secret)
+        token = _ascii_token(request.get_cookie(token_name, secret=secret))
         if token:
-            # We will reuse existing tokens
-            token = to_unicode(token)
             response.set_cookie(token_name, token, path=path,
                                 secret=secret, max_age=expires)
             request.csrf_token = token
@@ -128,8 +139,10 @@ def csrf_protect(func):
         token = request.get_cookie(token_name, secret=secret)
         if not token:
             abort(403, 'The form you submitted is invalid or has expired')
-        form_token = request.forms.get(token_name)
-        if to_unicode(form_token) != to_unicode(token):
+        submitted = _ascii_token(request.forms.get(token_name))
+        expected = _ascii_token(token)
+        if (not submitted or not expected or
+                not _hmac.compare_digest(submitted, expected)):
             error = _HTTPError(
                 403, 'The form you submitted is invalid or has expired')
             error.delete_cookie(token_name, path=path)

@@ -14,24 +14,38 @@ options.
 Here is an example of file-based configuration::
 
     [csrf]
-    secret = SomeSecretValue
+    secret = REPLACE_WITH_YOUR_OWN_RANDOM_SECRET
     token_name = _csrf_token
     path = /
     expires = 600
-
-``secret`` setting is the only setting you really must override. Not having
-this setting set will result in ``KeyError`` exception.
 
 When using dict-based configuration, prefix each key with ``csrf.``.
 
 The keys have following meaning:
 
-- ``csrf.secret`` setting is a secret key used for setting cookies; it should
-  be fairly random and difficult to guess
+- ``csrf.secret`` is the required key used to sign cookies
 - ``csrf.token_name`` setting is the name of the cookie and form field that
   contain the token
 - ``csrf.path`` setting is the path of the cookie
 - ``csrf.expires`` setting is in seconds and sets the cookie's max-age
+
+
+Signing key requirements
+------------------------
+
+Replace the placeholder before use. A missing ``csrf.secret`` raises
+``KeyError``. Supply a UTF-8 encodable ``str`` or a ``bytes`` value. Empty
+values, whitespace-only values and other types raise ``ValueError``.
+Binary keys need not be valid UTF-8. The library preserves the original
+key, including any leading or trailing whitespace.
+
+No minimum length is enforced. We recommend generating a key once from
+at least 32 bytes of cryptographically secure randomness. For example,
+use ``secrets.token_hex(32)`` to generate a key suitable for text settings.
+Store it in a secret manager or a protected configuration file outside
+version control. Keep it out of logs. Load the same key across all workers
+and restarts so each worker can verify cookies issued by the others.
+Changing the key invalidates existing signatures.
 
 
 Token format
@@ -41,6 +55,10 @@ New tokens use 32 random bytes from Python's ``secrets`` module. Each
 token is a string of 64 lowercase hexadecimal characters. Existing signed
 cookies containing text or legacy ASCII byte tokens remain valid under
 the same signing key. Reused byte tokens are saved as text on GET.
+Empty tokens, non-ASCII tokens and values of other types are rejected.
+GET requests replace unusable tokens. POST requests compare nonempty
+ASCII tokens with ``hmac.compare_digest()`` and reject invalid input with
+HTTP 403.
 
 
 Caveat
