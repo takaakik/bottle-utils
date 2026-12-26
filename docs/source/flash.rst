@@ -44,6 +44,50 @@ available to your template's context and simply output it in your template::
 
     <p class="flash">{{ message }}</p>
 
+Cookie settings
+---------------
+
+Flash now sets ``HttpOnly`` and ``SameSite=Lax`` by default. This intentional
+change prevents JavaScript from reading the cookie and can affect cross-site
+requests. ``flash.secure`` defaults to ``False`` for HTTP development. For
+production over HTTPS, use these settings on the app configured above::
+
+    app.config.update({
+        'flash.secure': True,
+        'flash.httponly': True,
+        'flash.samesite': 'Lax',
+        'flash.path': '/',
+    })
+
+Alternatively, keep the secret in the environment and load the following
+settings with ``app.config.load_config('flash.ini')`` before serving requests.
+
+.. code-block:: ini
+
+    [flash]
+    secure = yes
+    httponly = yes
+    samesite = Lax
+    path = /
+
+* Boolean options accept Python booleans or the strings ``true/false``,
+  ``yes/no``, ``on/off`` and ``1/0``. Integers are invalid. Boolean strings and
+  SameSite names ignore case and surrounding whitespace.
+* ``flash.samesite`` accepts ``Lax``, ``Strict`` or the string ``'None'``. The
+  last option requires ``flash.secure=True``. Python ``None`` omits the attribute.
+  In an INI file, ``samesite = None`` is a string.
+* ``flash.path`` defaults to ``ROOT`` (normally ``/``). Use a path such as
+  ``/sub`` covering both the sending and receiving routes. It must start with
+  a slash and contain only visible ASCII characters, excluding semicolons,
+  question marks, hash signs and backslashes. Percent-encode spaces and
+  non-ASCII characters before configuration. Changing the path does not
+  remove cookies at the old path.
+
+Flash validates these options when setting or deleting a cookie and raises
+``ValueError`` for invalid settings. WebTest checks response headers and
+CookieJar behavior for paths and HTTPS. Use real browsers to verify cross-site
+navigation, JavaScript access restrictions and browser cookie policies.
+
 How it works
 ------------
 

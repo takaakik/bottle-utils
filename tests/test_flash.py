@@ -11,6 +11,7 @@ Licensed under BSD license. See ``LICENSE`` file in the source directory.
 import base64
 import hmac
 import pickle
+from http.cookies import SimpleCookie
 from inspect import signature
 from unittest.mock import patch
 
@@ -308,3 +309,127 @@ def test_failed_save_preserves_message(app, client, bad, error):
 
     client.post('/replace')
     assert client.get('/sub/read').text == 'keep'
+
+
+def assert_attributes(result, path='/', secure=False, httponly=True,
+                      samesite='lax', deleted=False):
+    cookie = SimpleCookie(result.headers['Set-Cookie'])[flash.MESSAGE_KEY]
+    assert cookie['path'] == path
+    assert bool(cookie['secure']) is secure
+    assert bool(cookie['httponly']) is httponly
+    assert cookie['samesite'].lower() == samesite
+    assert cookie['max-age'] == ('-1' if deleted else '')
+    assert bool(cookie['expires']) is deleted
+
+
+@pytest.mark.parametrize('settings, flags', [
+    ({}, (False, True, 'lax')),
+    ({'flash.secure': False, 'flash.httponly': False, 'flash.samesite': None},
+     (False, False, '')),
+    ({'flash.secure': True, 'flash.httponly': True, 'flash.samesite': ' LAX '},
+     (True, True, 'lax')),
+    ({'flash.secure': 'yes', 'flash.samesite': ' nOnE '}, (True, True, 'none')),
+    ({'flash.httponly': 'off', 'flash.samesite': 'STRICT'}, (False, False, 'strict')),
+])
+@pytest.mark.parametrize('path', ['/', '/sub'])
+def test_cookie_attributes(app, client, settings, flags, path):
+    app.config.update(settings)
+    app.config['flash.path'] = path
+    client.extra_environ['wsgi.url_scheme'] = 'https'
+    assert_attributes(save(client), path, *flags)
+    assert 'Set-Cookie' not in client.get('/sub/skip').headers
+    result = client.get('/sub/read')
+    assert result.text == 'Hello'
+    assert_attributes(result, path, *flags, deleted=True)
+    assert not client.cookies
+
+    save(client)
+    next(iter(client.cookiejar)).value = 'invalid'
+    result = client.get('/sub/skip')
+    assert_attributes(result, path, *flags, deleted=True)
+    assert not client.cookies
+
+
+@pytest.mark.parametrize('value, expected', [
+    (' TRUE ', True), ('Yes', True), (' on ', True), (' 1 ', True),
+    (' False ', False), ('NO', False), (' Off ', False), (' 0 ', False),
+])
+def test_boolean_options(app, client, value, expected):
+    app.config.update({'flash.secure': value, 'flash.httponly': value})
+    assert_attributes(save(client), secure=expected, httponly=expected)
+
+
+@pytest.mark.parametrize('key', ['flash.secure', 'flash.httponly'])
+@pytest.mark.parametrize('value', [None, 0, 1, '', 'maybe', b'on', []])
+def test_invalid_boolean(app, client, key, value):
+    app.config['catchall'] = False
+    app.config[key] = value
+    with pytest.raises(ValueError, match=key):
+        save(client)
+
+
+@pytest.mark.parametrize('value', ['', 'other', False, 1, b'Lax', 'None', ' NONE '])
+def test_invalid_samesite(app, client, value):
+    app.config['catchall'] = False
+    app.config['flash.samesite'] = value
+    with pytest.raises(ValueError, match='flash.samesite'):
+        save(client)
+
+
+@pytest.mark.parametrize('value', [
+    None, b'/', 1, False, '', 'relative', ' /sub', '/sub ', '/a;b',
+    '/a\r\nb', '/a\x7f', '/日本', '/a?b', '/a#b', '/a\\b',
+])
+def test_invalid_path(app, client, value):
+    app.config['catchall'] = False
+    app.config['flash.path'] = value
+    with pytest.raises(ValueError, match='flash.path'):
+        save(client)
+
+
+def test_flash_ini(app, client, tmp_path):
+    ini = tmp_path / 'flash.ini'
+    ini.write_text('[flash]\nsecure = YES\nhttponly = off\nsamesite = None\n'
+                   'path = /sub\n', encoding='utf-8')
+    app.config.load_config(str(ini))
+    assert_attributes(save(client), '/sub', True, False, 'none')
+
+
+def test_secure_transport_and_path(app, client):
+    app.config.update({'flash.secure': True, 'flash.path': '/sub'})
+
+    @app.get('/outside')
+    def outside():
+        assert flash.MESSAGE_KEY not in bottle.request.cookies
+
+    @app.get('/sub/check')
+    def check():
+        assert flash.MESSAGE_KEY not in bottle.request.cookies
+
+    root = 'https://localhost'
+    result = client.post_json(root + '/sub/set', {'message': 'private'})
+    assert_attributes(result, '/sub', True)
+    client.get('http://localhost/sub/check')
+    client.get(root + '/outside')
+    assert client.get(root + '/sub/read').text == 'private'
+
+
+def test_redirect_attributes(app, client):
+    app.config.update({'flash.secure': True, 'flash.path': '/sub',
+                       'flash.samesite': 'Strict'})
+
+    @app.post('/sub/start')
+    def start():
+        bottle.response.flash('redirected')
+        bottle.redirect('/sub/consume')
+
+    @app.get('/sub/consume')
+    def consume():
+        assert str(bottle.request.message) == 'redirected'
+        bottle.redirect('/sub/skip')
+
+    result = client.post('https://localhost/sub/start')
+    assert_attributes(result, '/sub', True, True, 'strict')
+    result = result.follow()
+    assert_attributes(result, '/sub', True, True, 'strict', deleted=True)
+    assert not client.cookies

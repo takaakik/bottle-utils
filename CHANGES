@@ -1,4 +1,8 @@
 Unreleased
+  - Flash cookies now default to HttpOnly and SameSite=Lax. This intentional
+    change affects JavaScript access and cross-site requests. Configure
+    flash.secure, flash.httponly, flash.samesite and flash.path for both
+    storage and deletion. Enable Secure in production over HTTPS.
   - Security: remove the fixed flash.SECRET and pickle-based Flash cookies.
     Configure a private, application-specific flash.secret on all workers
     before upgrading. Old Flash cookies are discarded without recovery.
