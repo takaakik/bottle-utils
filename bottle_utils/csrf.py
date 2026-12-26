@@ -12,6 +12,10 @@ ROOT = '/'
 CSRF_TOKEN = '_csrf_token'
 EXPIRES = 600  # seconds
 ENCODING = 'latin1'
+_BOOLEAN_VALUES = {
+    'true': True, 'yes': True, 'on': True, '1': True,
+    'false': False, 'no': False, 'off': False, '0': False,
+}
 
 
 def get_conf():
@@ -38,6 +42,43 @@ def get_conf():
     return csrf_secret, csrf_token_name, csrf_path, cookie_expires
 
 
+def _cookie_bool(value, key):
+    if isinstance(value, str):
+        value = _BOOLEAN_VALUES.get(value.strip().lower())
+    if not isinstance(value, bool):
+        raise ValueError('{} must be a boolean'.format(key))
+    return value
+
+
+def _cookie_options(path):
+    """Validate cookie attributes when setting or deleting a CSRF cookie."""
+    conf = request.app.config
+    options = {'path': path}
+    for name in ('secure', 'httponly'):
+        key = 'csrf.' + name
+        if key in conf and _cookie_bool(conf[key], key):
+            options[name] = True
+
+    # Passing None to Bottle would explicitly set SameSite=None.
+    if 'csrf.samesite' in conf and conf['csrf.samesite'] is not None:
+        value = conf['csrf.samesite']
+        if not isinstance(value, str):
+            raise ValueError('csrf.samesite must be a string or None')
+        value = value.strip().lower()
+        if value not in ('lax', 'strict', 'none'):
+            raise ValueError('csrf.samesite must be Lax, Strict or None')
+        if value == 'none' and not options.get('secure'):
+            raise ValueError('csrf.samesite=None requires csrf.secure=True')
+        options['samesite'] = value
+    return options
+
+
+def _set_token_cookie(token, secret, token_name, path, expires):
+    response.set_cookie(token_name, token, secret=secret, max_age=expires,
+                        **_cookie_options(path))
+    request.csrf_token = token
+
+
 def generate_csrf_token():
     """
     Generate and set new CSRF token in cookie. The generated token is set to
@@ -50,9 +91,7 @@ def generate_csrf_token():
     """
     secret, token_name, path, expires = get_conf()
     token = _secrets.token_hex(32)
-    response.set_cookie(token_name, token, path=path,
-                        secret=secret, max_age=expires)
-    request.csrf_token = token
+    _set_token_cookie(token, secret, token_name, path, expires)
 
 
 def _ascii_token(value):
@@ -96,9 +135,7 @@ def csrf_token(func):
         secret, token_name, path, expires = get_conf()
         token = _ascii_token(request.get_cookie(token_name, secret=secret))
         if token:
-            response.set_cookie(token_name, token, path=path,
-                                secret=secret, max_age=expires)
-            request.csrf_token = token
+            _set_token_cookie(token, secret, token_name, path, expires)
         else:
             generate_csrf_token()
         # Pages with CSRF tokens should not be cached
@@ -145,7 +182,7 @@ def csrf_protect(func):
                 not _hmac.compare_digest(submitted, expected)):
             error = _HTTPError(
                 403, 'The form you submitted is invalid or has expired')
-            error.delete_cookie(token_name, path=path)
+            error.delete_cookie(token_name, **_cookie_options(path))
             raise error
         generate_csrf_token()
         return func(*args, **kwargs)

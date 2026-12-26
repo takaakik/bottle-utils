@@ -48,6 +48,57 @@ and restarts so each worker can verify cookies issued by the others.
 Changing the key invalidates existing signatures.
 
 
+Cookie attributes
+-----------------
+
+For backward compatibility, ``csrf.secure`` and ``csrf.httponly`` default to
+``False``, and ``csrf.samesite`` defaults to Python ``None``. All three
+attributes are omitted by default. For production sites served over HTTPS,
+we recommend the following settings. Here ``secret`` is the signing key
+loaded from secure storage::
+
+    app.config.update({
+        'csrf.secret': secret,
+        'csrf.secure': True,
+        'csrf.httponly': True,
+        'csrf.samesite': 'Lax',
+    })
+
+Equivalent INI configuration for ``app.config.load_config()``::
+
+    [csrf]
+    secret = REPLACE_WITH_YOUR_OWN_RANDOM_SECRET
+    secure = true
+    httponly = true
+    samesite = Lax
+
+- ``csrf.secure`` restricts cookie transmission to secure connections.
+  The setting does not change with the request scheme. On plain HTTP,
+  a missing Secure cookie can cause form submissions to fail with 403.
+- ``csrf.httponly`` prevents JavaScript from reading the cookie through
+  ``document.cookie``. The browser can still send it with requests.
+  HttpOnly does not prevent XSS in general. Scripts on the page can
+  still read the token in a hidden form field.
+- ``csrf.samesite`` controls cross-site cookie delivery. ``Lax`` allows
+  ordinary top-level link navigation, while ``Strict`` limits delivery
+  to same-site requests. The string ``'None'`` permits cross-site use
+  subject to browser policy and requires ``csrf.secure=True``. Python
+  ``None`` omits the attribute and leaves the default to the browser.
+  To omit it in an INI file, leave out the ``samesite`` line.
+
+The two boolean options accept Python booleans or the strings
+``true``/``false``, ``yes``/``no``, ``on``/``off`` and ``1``/``0``.
+Python integers are rejected. All three options ignore case and surrounding
+whitespace in strings. Invalid values raise ``ValueError`` when the cookie
+is written or deleted, including on reuse and rotation. Loading the
+configuration or calling ``get_conf()`` alone does not validate these options.
+
+WebTest checks response headers, cookie paths, deletion and Secure cookie
+transmission using simulated HTTP and HTTPS requests. Use a real browser
+to verify acceptance of Secure cookies, JavaScript access restrictions
+and cross-site behaviour, including third-party cookie policies.
+
+
 Token format
 ------------
 

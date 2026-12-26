@@ -1,4 +1,7 @@
 Unreleased
+  - Add optional csrf.secure, csrf.httponly and csrf.samesite settings
+    for issuing, refreshing and deleting CSRF cookies. All three attributes
+    remain omitted by default. Explicit SameSite=None requires Secure.
   - Reject invalid csrf.secret settings with ValueError. Keys must be
     non-blank bytes or UTF-8 encodable text. Missing keys still raise
     KeyError. Existing valid keys are used unchanged.

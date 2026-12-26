@@ -11,6 +11,8 @@ Licensed under BSD license. See ``LICENSE`` file in the source directory.
 import hmac
 import re
 from http.cookies import SimpleCookie
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import mock
 
 import bottle
@@ -350,7 +352,8 @@ def test_redirect_keeps_rotated_cookie():
 
 @pytest.mark.parametrize('stored_type', ['bytes', 'str'])
 @pytest.mark.parametrize('reuse_on_get', [False, True])
-def test_signed_legacy_cookie(reuse_on_get, stored_type):
+@pytest.mark.parametrize('hardened', [False, True])
+def test_signed_legacy_cookie(reuse_on_get, stored_type, hardened):
     client = csrf_client()
     token = 'a' * 64
 
@@ -369,13 +372,23 @@ def test_signed_legacy_cookie(reuse_on_get, stored_type):
     def cookie_type():
         return type(request.get_cookie(CSRF_TOKEN, secret='test-secret')).__name__
 
-    client.get('/legacy')
-    assert client.get('/type').text == stored_type
+    root = 'https://localhost' if hardened else 'http://localhost'
+    client.get(root + '/legacy')
+    assert client.get(root + '/type').text == stored_type
+    if hardened:
+        client.app.config.update({'csrf.secure': True, 'csrf.httponly': True,
+                                  'csrf.samesite': 'Lax'})
     if reuse_on_get:
-        assert client.get('/sub/form').text == token
-        assert client.get('/type').text == 'str'
-    assert client.post('/sub/submit', {CSRF_TOKEN: token}).text != token
-    assert client.get('/type').text == 'str'
+        reused = client.get(root + '/sub/form')
+        assert reused.text == token
+        assert client.get(root + '/type').text == 'str'
+        if hardened:
+            assert_cookie_options(reused, CSRF_TOKEN, '/', True, True, 'lax')
+    updated = client.post(root + '/sub/submit', {CSRF_TOKEN: token})
+    assert updated.text != token
+    assert client.get(root + '/type').text == 'str'
+    if hardened:
+        assert_cookie_options(updated, CSRF_TOKEN, '/', True, True, 'lax')
 
 
 @pytest.mark.parametrize('secret', [
@@ -484,3 +497,126 @@ def test_invalid_signed_token(value):
     token = client.get('/sub/form').text
     assert re.fullmatch(r'[0-9a-f]{64}', token)
     assert client.get('/sub/form').text == token
+
+
+@pytest.mark.parametrize('name', ['secure', 'httponly'])
+@pytest.mark.parametrize(('value', 'enabled'), [
+    (True, True), (False, False), ('true', True), ('false', False),
+    ('yes', True), ('no', False), ('on', True), ('off', False),
+    ('1', True), ('0', False), (' TRUE ', True), (' False ', False),
+])
+@mock.patch(MOD + 'request')
+@mock.patch(MOD + 'response')
+def test_cookie_bool_options(response, request, name, value, enabled):
+    request.app.config = {'csrf.secret': 'test', 'csrf.' + name: value,
+                          'csrf.samesite': None}
+    generate_csrf_token()
+    kwargs = response.set_cookie.call_args.kwargs
+    assert 'samesite' not in kwargs
+    if enabled:
+        assert kwargs[name] is True
+    else:
+        assert name not in kwargs
+
+
+@pytest.mark.parametrize('key', ['csrf.secure', 'csrf.httponly', 'csrf.samesite'])
+@pytest.mark.parametrize('value', [0, 1, '', ' ', 'invalid', b'true', [], {}])
+@mock.patch(MOD + 'request')
+def test_invalid_cookie_settings(request, key, value):
+    request.app.config = {'csrf.secret': 'test', key: value}
+    assert get_conf() == ('test', CSRF_TOKEN, '/', 600)
+    with pytest.raises(ValueError, match=key):
+        generate_csrf_token()
+
+
+@pytest.mark.parametrize('settings', [
+    {'csrf.secure': None}, {'csrf.httponly': None},
+    {'csrf.samesite': True}, {'csrf.samesite': False},
+    {'csrf.samesite': 'None'},
+    {'csrf.samesite': ' none ', 'csrf.secure': 'false'},
+])
+@mock.patch(MOD + 'request')
+def test_invalid_cookie_combinations(request, settings):
+    request.app.config = {'csrf.secret': 'test', **settings}
+    with pytest.raises(ValueError):
+        generate_csrf_token()
+
+
+def assert_cookie_options(res, name, path, secure, httponly, samesite,
+                          deleted=False):
+    cookie = SimpleCookie(res.headers['Set-Cookie'])[name]
+    assert cookie['path'] == path
+    assert cookie['max-age'] == ('-1' if deleted else '600')
+    assert bool(cookie['secure']) is secure
+    assert bool(cookie['httponly']) is httponly
+    assert cookie['samesite'].lower() == samesite
+    if deleted:
+        assert_deleted_cookie(res.headerlist, name, path)
+
+
+@pytest.mark.parametrize(('path', 'name'), [('/', CSRF_TOKEN), ('/sub', 'custom')])
+@pytest.mark.parametrize(('scheme', 'settings', 'flags'), [
+    ('http', {}, (False, False, '')),
+    ('https', {'csrf.secure': False, 'csrf.httponly': False,
+               'csrf.samesite': None}, (False, False, '')),
+    ('http', {'csrf.httponly': True, 'csrf.samesite': ' LAX '},
+     (False, True, 'lax')),
+    ('https', {'csrf.secure': True, 'csrf.httponly': True,
+               'csrf.samesite': 'Lax'}, (True, True, 'lax')),
+    ('https', {'csrf.secure': 'on', 'csrf.httponly': '1',
+               'csrf.samesite': 'STRICT'}, (True, True, 'strict')),
+    ('https', {'csrf.secure': True, 'csrf.samesite': 'None'},
+     (True, False, 'none')),
+])
+def test_cookie_lifecycle(path, name, scheme, settings, flags):
+    client = csrf_client(path, name, custom_error=True)
+    client.app.config.update(settings)
+    client.set_cookie('other', 'keep')
+    other = client.cookies['other']
+    root = scheme + '://localhost/sub/'
+    first = client.get(root + 'form')
+    reused = client.get(root + 'form')
+    assert first.text == reused.text
+    updated = client.post(root + 'submit', {name: first.text})
+    assert updated.text != first.text
+    for res in (first, reused, updated):
+        assert_cookie_options(res, name, path, *flags)
+    res = client.post(root + 'submit', {name: first.text}, status=403)
+    assert res.text.startswith('Custom: ')
+    assert_cookie_options(res, name, path, *flags, deleted=True)
+    assert client.cookies == {'other': other}
+
+
+def test_secure_cookie_over_http():
+    client = csrf_client()
+    client.app.config['csrf.secure'] = True
+    res = client.get('/sub/form')
+    assert_cookie_options(res, CSRF_TOKEN, '/', True, False, '')
+    rejected = client.post('/sub/submit', {CSRF_TOKEN: res.text}, status=403)
+    assert 'Set-Cookie' not in rejected.headers
+
+
+def test_secure_cookie_invalid_signature():
+    client = csrf_client()
+    client.app.config.update({'csrf.secure': True, 'csrf.httponly': True,
+                              'csrf.samesite': 'Lax'})
+    root = 'https://localhost/sub/'
+    token = client.get(root + 'form').text
+    cookie = next(iter(client.cookiejar))
+    cookie.value = cookie.value.replace('!', '!X', 1)
+    res = client.post(root + 'submit', {CSRF_TOKEN: token}, status=403)
+    assert 'Set-Cookie' not in res.headers
+    renewed = client.get(root + 'form')
+    assert renewed.text != token
+    assert_cookie_options(renewed, CSRF_TOKEN, '/', True, True, 'lax')
+
+
+def test_cookie_options_from_ini():
+    client = csrf_client()
+    with TemporaryDirectory() as directory:
+        ini = Path(directory) / 'csrf.ini'
+        ini.write_text('[csrf]\nsecure = yes\nhttponly = false\nsamesite = None\n',
+                       encoding='utf-8')
+        client.app.config.load_config(str(ini))
+    res = client.get('https://localhost/sub/form')
+    assert_cookie_options(res, CSRF_TOKEN, '/', True, False, 'none')
