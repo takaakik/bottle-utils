@@ -310,6 +310,78 @@ def test_query_empty():
     assert str(q) == ''
 
 
+@pytest.mark.parametrize(('qs', 'pairs', 'encoded'), [
+    ('', [], ''),
+    ('&&', [], ''),
+    ('a=', [('a', '')], 'a='),
+    ('a', [('a', '')], 'a='),
+    ('=value', [('', 'value')], '=value'),
+    ('=', [('', '')], '='),
+    ('a=1&&b=2&', [('a', '1'), ('b', '2')], 'a=1&b=2'),
+    ('x=a=b', [('x', 'a=b')], 'x=a%3Db'),
+    ('a=1;b=2', [('a', '1;b=2')], 'a=1%3Bb%3D2'),
+    ('a=1|b=2', [('a', '1|b=2')], 'a=1%7Cb%3D2'),
+    ('?a=1', [('?a', '1')], '%3Fa=1'),
+    ('x=1#y', [('x', '1#y')], 'x=1%23y'),
+    ('a+b=c+d%2B', [('a b', 'c d+')], 'a%20b=c%20d%2B'),
+    ('x=%26%3D%3B%2F', [('x', '&=;/')], 'x=%26%3D%3B/'),
+    ('x=%2520', [('x', '%20')], 'x=%2520'),
+    ('x=%', [('x', '%')], 'x=%25'),
+    ('x=%2', [('x', '%2')], 'x=%252'),
+    ('x=%GG', [('x', '%GG')], 'x=%25GG'),
+    ('x=%00', [('x', '\x00')], 'x=%00'),
+    ('日=本', [('日', '本')], '%E6%97%A5=%E6%9C%AC'),
+    # Temporary compatibility checks: percent-encoded Unicode does not
+    # round-trip because input uses Latin-1 and output uses UTF-8.
+    ('q=%E6%97%A5', [('q', '\xe6\x97\xa5')], 'q=%C3%A6%C2%97%C2%A5'),
+    ('%C3%A9=x', [('\xc3\xa9', 'x')], '%C3%83%C2%A9=x'),
+    ('q=%FF', [('q', '\xff')], 'q=%C3%BF'),
+    ('q=%C3%28', [('q', '\xc3(')], 'q=%C3%83%28'),
+])
+def test_query_parsing_and_serialization(qs, pairs, encoded):
+    query = mod.QueryDict(qs)
+    assert list(query.allitems()) == pairs
+    assert str(query) == encoded
+    assert query.to_qs() == '?' + encoded
+
+
+# Temporary compatibility check: construction loses earlier values for
+# duplicate keys, even though add_qparam can append multiple values.
+@pytest.mark.parametrize(('qs', 'last'), [
+    ('a=1&a=2', '2'),
+    ('a=1&a=', ''),
+    ('a=1&%61=3', '3'),
+])
+def test_query_duplicate_keys(qs, last):
+    query = mod.QueryDict(qs)
+    assert query.getall('a') == [last]
+    assert str(query) == 'a=' + last
+    assert mod.add_qparam(query, a='4').getall('a') == [last, '4']
+
+
+@pytest.mark.parametrize(('qs', 'error'), [
+    (None, AttributeError),
+    (0, AttributeError),
+    (False, AttributeError),
+    ([], AttributeError),
+    (b'', TypeError),
+    (b'a=1', TypeError),
+    (bytearray(b'a=1'), TypeError),
+])
+def test_query_invalid_input_type(qs, error):
+    with pytest.raises(error):
+        mod.QueryDict(qs)
+
+
+@pytest.mark.parametrize('qs', [None, ''])
+@mock.patch(MOD + 'request')
+def test_query_helpers_fall_back_to_request(request, qs):
+    request.query_string = 'a=1&b='
+    assert str(mod.add_qparam(qs, a=2)) == 'a=1&a=2&b='
+    assert str(mod.set_qparam(qs, a=2)) == 'a=2&b='
+    assert str(mod.del_qparam(qs, 'a')) == 'b='
+
+
 def test_query_with_unicode():
     q = mod.QueryDict()
     q['a'] = 'јуникод'
