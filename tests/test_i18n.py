@@ -8,6 +8,9 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
+from collections import UserDict
+from collections.abc import MutableMapping
+from types import MappingProxyType
 from unittest import mock
 
 import bottle
@@ -188,6 +191,20 @@ def test_i18n_url_with_encoded_query():
     response = webtest.TestApp(app).get(
         '/build', extra_environ={'SCRIPT_NAME': '/sub'})
     assert response.json == dict(current=True, override=True)
+
+
+@mock.patch(MOD + 'request')
+@mock.patch(MOD + 'template')
+def test_i18n_view_mapping_results(template, request):
+    assert mod.DictMixin is MutableMapping
+    request.locale = 'EN'
+    view = mod.i18n_view('page', title='default', page=1)
+    data = UserDict(title='custom')
+    view(lambda: data)()
+    template.assert_called_once_with('page_en', title='custom', page=1)
+    assert data == {'title': 'custom'}
+    readonly = MappingProxyType(data)
+    assert view(lambda: readonly)() is readonly
 
 
 def test_api_version():

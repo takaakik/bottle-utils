@@ -8,6 +8,9 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
+from collections import UserDict
+from collections.abc import MutableMapping
+from types import MappingProxyType
 from unittest import mock
 
 import bottle
@@ -21,6 +24,20 @@ def mock_handler(**kwargs):
     handler.__name__ = 'handler'
     handler.return_value = kwargs
     return handler
+
+
+@mock.patch(MOD + 'request')
+@mock.patch(MOD + 'template')
+def test_roca_view_mapping_results(template, request):
+    assert mod.DictMixin is MutableMapping
+    request.is_xhr = False
+    view = mod.roca_view('full', 'partial', title='default', page=1)
+    data = UserDict(title='custom')
+    view(lambda: data)()
+    template.assert_called_once_with('full', title='custom', page=1)
+    assert data == {'title': 'custom'}
+    readonly = MappingProxyType(data)
+    assert view(lambda: readonly)() is readonly
 
 
 @mock.patch(MOD + 'request')

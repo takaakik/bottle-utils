@@ -1,14 +1,14 @@
 import gettext
 import functools
 
+from collections.abc import MutableMapping as DictMixin
 from warnings import warn
 
 from bottle import (redirect,
                     request,
                     response,
                     template,
-                    BaseTemplate,
-                    DictMixin)
+                    BaseTemplate)
 
 from .lazy import lazy
 from .html import quoted_url

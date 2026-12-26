@@ -1,6 +1,7 @@
 import functools
+from collections.abc import MutableMapping as DictMixin
 
-from bottle import request, abort, template, DictMixin, response
+from bottle import request, abort, template, response
 
 from bottle_utils.common import to_bytes
 
