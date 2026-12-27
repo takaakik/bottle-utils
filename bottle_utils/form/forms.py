@@ -6,8 +6,7 @@ from .exceptions import ValidationError
 
 
 class Form(ErrorMixin):
-    """
-    Subclass ``Form`` with concrete fields and validator instances. Optional
+    """Subclass ``Form`` with concrete fields and validator instances. Optional
     processors use the field name prefixed with ``preprocess_`` or
     ``postprocess_``::
 
@@ -26,16 +25,10 @@ class Form(ErrorMixin):
         assert form.is_valid()
         assert form.processed_data == {'name': 'ADA'}
 
-    Preprocessors can be defined for individual fields, and are ran before any
-    validation happens over the field's data. Preprocessors are also allowed
-    to raise ``ValidationError``, though their actual purpose is to perform
-    some manipulation over the incoming data, before it is passed over to the
-    validators. The return value of the preprocessor is the value that is going
-    to be validated further.
-
-    Postprocessors perform a similar purpose as preprocessors, except that they
-    are invoked after field-level validation passes. Their return value is the
-    value that is going to be the stored as cleaned / validated data.
+    A preprocessor receives the raw value. A postprocessor receives
+    the parsed value after all field validators pass. Either processor
+    may raise ``ValidationError`` to report an error on that field.
+    The postprocessor's return value goes into ``processed_data``.
     """
 
     ValidationError = ValidationError
@@ -51,10 +44,12 @@ class Form(ErrorMixin):
     messages = {}
 
     def __init__(self, data=None, messages={}):
-        """Initialize forms.
+        """Construct the fields and optionally bind input.
 
-        :param data:     Dict-like object containing the form data to be
-                         validated, or the initial values of a new form
+        :param data: Mapping read with ``get()``. Omitting it or passing
+            ``None`` leaves the fields unbound. An empty mapping binds
+            every field to ``None``.
+        :param messages: Overrides for form-level message templates.
         """
         self._has_error = False
         self._error = None
@@ -114,13 +109,16 @@ class Form(ErrorMixin):
         return value
 
     def is_valid(self):
-        """
-        Clear previous form and field errors and rebuild ``processed_data``
-        from the raw field values. Return ``True`` if validation succeeds.
+        """Return a boolean for a fresh validation pass.
 
-        Each field that passes preprocessing, validation and postprocessing
-        contributes its result even if another field or the form fails.
-        Form-level validation runs only when all fields succeed.
+        Clear all form and field errors and empty the existing ``processed_data``
+        dictionary in place. Reset each field's working value from its raw
+        value. For each field in order, preprocess, parse, run validators,
+        postprocess and store the result. A field failure skips the remaining
+        steps for that field. Other fields still run.
+
+        Call ``validate()`` only when every field succeeds. A form-level error
+        leaves all successful field results in the dictionary.
         """
         self._has_error = False
         self._error = None
@@ -170,9 +168,9 @@ class Form(ErrorMixin):
         return not self._has_error
 
     def validate(self):
-        """Perform form-level validation, which can check fields dependent on
-        each other. The function is expected to be overridden by implementors
-        in case form-level validation is needed, but it's optional. In case an
-        error is found, a `ValidationError` exception should be raised by the
-        function."""
+        """Override to check relationships between processed fields.
+
+        Raise ``ValidationError`` with a form message key on failure.
+        The default implementation does nothing. Return values are ignored.
+        """
         pass

@@ -8,24 +8,15 @@ from .exceptions import ValidationError
 
 
 class Validator(object):
-    """
-    Base validator class. This calss does not do much on its own. It is used
-    primarily to build other validators.
+    """Base class for callable validators.
 
-    The :py:meth:`~validate` method in the subclass performs the validation and
-    raises a :py:class:`~bottle_utils.form.exceptions.ValidationError`
-    exception when the data is invalid.
-
-    The ``messages`` argument is used to override the error messages for the
-    validators. This argument should be a dictionary that maps the error names
-    used by individual validators to the new messages. The error names used by
-    validators is documented for each class. You can also dynamically obtain
-    the names by inspecting the ``messages`` property on each of the validator
-    classes.
-
+    Override ``validate()``. Declare default message templates in a class
+    dictionary named ``messages``. Pass ``messages`` to the constructor to
+    override individual keys on the instance. Attach an instance to a field
+    so its messages are available when the field renders an error.
     """
 
-    #: Mapping between errors and their human-readabile messages
+    #: Mapping from error keys to human-readable message templates.
     messages = {}
 
     def __init__(self, messages={}):
@@ -38,33 +29,22 @@ class Validator(object):
         self.validate(data)
 
     def validate(self, data):
-        """
-        Perform actual validation over data. Should raise
-        :py:class:`~bottle_utils.form.exceptions.ValidationError`
-        if data does not pass the validation.
+        """Check a parsed value and raise
+        :class:`bottle_utils.form.exceptions.ValidationError` with a message
+        key and optional formatting parameters on failure. Return normally
+        on success. Returning ``False`` does not report a failure.
 
-        Two arguments are passed to the validation error, the error name and a
-        dictionary with extra parameters (usually with ``value`` key that
-        points to the value).
-
-        Error message is constructed based on the arguments, passed to the
-        exception by looking up the key in the :py:attr:`~messages` property to
-        obtain the message, and then interpolating any extra parameters into
-        the message.
-
-        This method does not need to return anything.
+        The base implementation raises ``NotImplementedError``.
         """
         raise NotImplementedError()
 
 
 class Required(Validator):
-    """
-    Validates the presence of data. Technically, this validator fails for any
-    data that is an empty string, a string that only contains whitespace, or
-    data that is not a string and evaluates to ``False`` when coerced into
-    boolean (e.g., 0, empty arrays and dicts, etc).
+    """Reject falsy values and strings containing only whitespace.
 
-    :error name(s): required
+    This includes ``None``, empty containers, numeric zero and ``False``.
+    The string ``'0'`` passes until converted to a number. The ``required``
+    message receives a translated empty-value label as ``{value}``.
     """
 
     messages = {
@@ -72,24 +52,25 @@ class Required(Validator):
     }
 
     def validate(self, data):
+        """Raise ``ValidationError`` with key ``required`` for absent or blank data."""
         if not data or isinstance(data, str) and not data.strip():
             # Translator, represents empty field's value
             raise ValidationError('required', {'value': _('(empty)')})
 
 
 class DateValidator(Validator):
-    """
-    Validates date fields. This validator attempts to parse the data as date (or
-    date/time) data using dateutil. Invalid dates and parser overflows both
-    produce a ``date`` error. Validation leaves the input unchanged.
+    """Check date or date-time text with ``dateutil.parser.parse``.
 
-    :error name(s): date
+    The parser accepts multiple formats. Its ``TypeError``, ``ValueError``
+    and ``OverflowError`` become validation errors with key ``date``.
+    The template can use ``{value}`` and ``{exc}``. No parsed date is returned.
     """
     messages = {
         'date': _('{value} does not look like a valid date'),
     }
 
     def validate(self, value):
+        """Check the input and raise ``ValidationError`` with key ``date`` on parse failure."""
         try:
             dateutil.parser.parse(value)
         except (TypeError, ValueError, OverflowError) as exc:
@@ -97,16 +78,15 @@ class DateValidator(Validator):
 
 
 class InRangeValidator(Validator):
-    """
-    Validates that value is within a range between two values. This validator
-    works with any objects that support ``>`` and ``<`` operators.
+    """Check comparable values against inclusive ``min_value`` and ``max_value``.
 
-    Bounds are inclusive. With at least one bound, float and Decimal NaNs
-    produce a ``nan`` error. Positive and negative infinity follow the usual
-    bound comparisons. Without bounds, all values pass, including NaN.
-    ``None`` always passes.
+    Omit either bound with ``None``. Missing input always passes. With
+    neither bound, even NaN passes. With either bound, float and Decimal
+    NaNs fail with key ``nan``. Infinities follow ordinary comparisons.
+    Incompatible comparisons can raise ``TypeError``.
 
-    :error name(s): min_val, max_val, nan
+    The keys ``min_val`` and ``max_val`` supply ``{min}`` and ``{max}``
+    respectively. All three errors supply ``{value}``.
     """
 
     messages = {
@@ -121,6 +101,7 @@ class InRangeValidator(Validator):
         super(InRangeValidator, self).__init__(**kwargs)
 
     def validate(self, value):
+        """Raise ``ValidationError`` for a bounded NaN or a violated limit."""
         if value is None or (self.min_value is None and self.max_value is None):
             return
         if ((isinstance(value, float) and _isnan(value)) or
@@ -135,16 +116,15 @@ class InRangeValidator(Validator):
 
 
 class LengthValidator(Validator):
-    """
-    Validates that value's length is within specified range. This validator
-    works with any objects that support the ``len()`` function.
+    """Check inclusive ``min_len`` and ``max_len`` bounds using ``len()``.
 
-    The ``min_len`` and ``max_len`` arguments are used to set the lower and
-    upper bounds respectively. The check for those bounds are only done when
-    the arguments are supplied so, when both arguments are omitted, this
-    validator is effectively pass-through.
+    Omitted bounds are ignored. Falsy values, including empty strings,
+    pass even with a positive minimum. Add ``Required()`` to reject them.
+    For strings, length counts Unicode code points, including combining
+    marks. A truthy value without a length can raise ``TypeError``.
 
-    :error name(s): min_len, max_len
+    The ``min_len`` and ``max_len`` messages receive ``{value}`` and the
+    violated bound as ``{len}``.
     """
 
     messages = {
@@ -158,6 +138,7 @@ class LengthValidator(Validator):
         super(LengthValidator, self).__init__(**kwargs)
 
     def validate(self, value):
+        """Skip falsy input and raise ``ValidationError`` for a length outside the bounds."""
         if not value:
             return
         if self.min_len is not None and len(value) < self.min_len:

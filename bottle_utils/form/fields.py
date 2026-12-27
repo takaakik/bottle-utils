@@ -10,9 +10,11 @@ class ErrorMixin(object):
 
     @property
     def error(self):
-        """
-        Human readable error message. This property evaluates to empty string
-        if there are no errors.
+        """Return the current message or an empty string if no error is set.
+
+        Look up the error key in ``messages`` and format any parameters.
+        A missing or empty message selects ``generic_error``. The result
+        can be a lazy translation. A form reports only its own error here.
         """
         if not self._error:
             return ''
@@ -37,12 +39,7 @@ class Ordered(object):
 
 
 class DormantField(Ordered):
-    """
-    Proxy for unbound fields. This class holds the the field constructor
-    arguments until the data can be bound to it.
-
-    You never need to use this class directly.
-    """
+    """Store a field declaration until a form instance supplies its name."""
 
     def __init__(self, field_cls, args, kwargs):
         super(DormantField, self).__init__()  # needed to apply ordering
@@ -51,31 +48,23 @@ class DormantField(Ordered):
         self.kwargs = kwargs
 
     def bind(self, name):
+        """Construct a field with the given name and the stored arguments."""
         return self.field_cls(name=name, *self.args, **self.kwargs)
 
 
 class Field(Ordered, ErrorMixin):
-    """
-    Form field base class. This class provides the base functionality for all
-    form fields.
+    """Base class for fields. Use a concrete subclass in a form.
 
-    The ``label`` argument is used to specify the field's label.
+    Declare a field without the ``name`` keyword to defer construction
+    until the form binds its attribute name. For standalone use pass
+    ``name`` explicitly and call ``bind_value()`` before validation.
 
-    The ``validators`` argument is used to specify the validators that will be
-    used on the field data.
-
-    If any data should be bound to a field, the ``value`` argument can be used
-    to specify it. Value can be a callable, in which case it is called and its
-    return value used as ``value``.
-
-    The ``name`` argument is used to specify the field name.
-
-    The ``messages`` argument is used to customize the validation error
-    messages. These override any messages found in the :py:attr:`~messages`
-    attribute.
-
-    Any extra keyword attributes passed to the constructor are stored as
-    :py:attr:`~options` property on the instance.
+    The optional ``label`` is display text. The initial ``value`` defaults to
+    ``None``. A callable supplies its result as the initial value.
+    Binding replaces it, including for missing keys. Supply ``validators``
+    as an ordered sequence of validator instances. Their messages override
+    class defaults in order. The field's
+    ``messages`` argument overrides both. Extra keywords go into ``options``.
     """
 
     ValidationError = ValidationError
@@ -178,79 +167,64 @@ class Field(Ordered, ErrorMixin):
         return True
 
     def parse(self, value):
-        """
-        Parse the raw value and convert to Python object. Subclasses should
-        return the value in it's correct type. In case the passed in value
-        cannot be cast into it's correct type, the method should raise a
-        ``ValueError`` exception with an appropriate error message.
+        """Convert the current input, possibly supplied by a preprocessor.
+
+        Override this method and raise ``ValueError`` for a conversion failure.
+        The base implementation raises ``NotImplementedError``.
         """
         raise NotImplementedError()
 
 
 class StringField(Field):
-    """
-    Field for working with string values.
+    """Convert input with ``str()``, preserving whitespace and empty text.
 
-    :Python type: str (unicode in Python 2.x)
-    :type: text
+    Missing input becomes ``''``. Decode byte strings before binding.
+    Add a validator to reject empty text.
+
+    :HTML input type: ``text``
     """
 
     def parse(self, value):
+        """Return an empty string for ``None`` or the string form of the value."""
         if value is None:
             return ''
         return str(value)
 
 
 class PasswordField(StringField):
-    """
-    Field for working with passwords.
-
-    :Python type: str (unicode in Python 2.x)
-    :type: password
-    """
+    """Use string conversion and the ``password`` display type."""
 
     type = 'password'
 
 
 class HiddenField(StringField):
-    """
-    Field for working with hidden inputs.
-
-    :Python type: str (unicode in Python 2.x)
-    :type: hidden
-    """
+    """Use string conversion and the ``hidden`` display type. Validate submitted values."""
 
     type = 'hidden'
 
 
 class EmailField(StringField):
-    """
-    Field for working with emails.
+    """Use the same conversion and ``text`` display type as ``StringField``.
 
-    :Python type: str (unicode in Python 2.x)
-    :type: text
+    This field performs no email address validation. Supply a validator
+    for any address constraints required by your application.
     """
     pass
 
 
 class TextAreaField(StringField):
-    """
-    Field for working with textareas.
-
-    :Python type: str (unicode in Python 2.x)
-    :type: textarea
-    """
+    """Use string conversion and the ``textarea`` display type."""
 
     type = 'textarea'
 
 
 class DateField(StringField):
-    """
-    Validate dates with :py:class:`~bottle_utils.form.validators.DateValidator`
-    and keep the original string on success.
+    """Convert input to text and run DateValidator before other validators.
 
-    :Python type: str
-    :type: text
+    A successful date remains a string. Missing input becomes empty text,
+    which fails date validation even without ``Required()``.
+
+    :HTML input type: ``text``
     """
 
     def __init__(self, label=None, validators=None, value=None, **options):
@@ -262,28 +236,32 @@ class DateField(StringField):
 
 
 class FileField(Field):
-    """
-    Field for working with file uploads.
+    """Pass through a Bottle ``FileUpload`` or any other bound value.
 
-    :Python type: raw value
-    :type: file
+    Missing input stays ``None`` and an empty string stays empty. No file
+    type, name, content or size checks are performed.
+
+    :HTML input type: ``file``
     """
 
     type = 'file'
 
     def parse(self, value):
+        """Return the original object without reading or closing it."""
         return value
 
 
 class IntegerField(Field):
-    """
-    Field for working with integers.
+    """Convert with ``int()``. Missing input stays ``None``.
 
-    :Python type: int
-    :type: text
+    Empty text and invalid integers fail conversion. Use ``Required()``
+    only if zero should also fail.
+
+    :HTML input type: ``text``
     """
 
     def parse(self, value):
+        """Return an integer or ``None``. Raise ``ValueError`` if conversion fails."""
         if value is None:
             return value
 
@@ -294,14 +272,16 @@ class IntegerField(Field):
 
 
 class FloatField(Field):
-    """
-    Field for working with floating-point numbers.
+    """Convert with ``float()``. Missing input stays ``None``.
 
-    :Python type: float
-    :type: text
+    Empty text fails conversion. NaN and infinities are accepted by the
+    parser. Use appropriate validators to restrict the result.
+
+    :HTML input type: ``text``
     """
 
     def parse(self, value):
+        """Return a float or ``None``. Raise ``ValueError`` if conversion fails."""
         if value is None:
             return value
 
@@ -312,8 +292,7 @@ class FloatField(Field):
 
 
 class BooleanField(Field):
-    """
-    Field for working with boolean values.
+    """Field for working with boolean values.
 
     The ``value`` argument specifies the expected submitted value. When it is
     ``None``, the field expects ``'on'``, the standard value sent by a checked
@@ -327,8 +306,12 @@ class BooleanField(Field):
     booleans are used directly. For collections, the expected value must
     be present.
 
-    :Python type: bool
-    :type: checkbox
+    The initial display defaults to unchecked. An empty string matches
+    only an explicitly configured empty string for ordinary text input.
+    Use strings, booleans or collections. A truthy non-iterable number
+    can raise ``TypeError`` during membership testing.
+
+    :HTML input type: ``checkbox``
     """
 
     type = 'checkbox'
@@ -346,12 +329,14 @@ class BooleanField(Field):
 
     @property
     def checked(self):
+        """Return the initial default before binding and the parsed raw value afterwards."""
         if not self.is_value_bound:
             return self.default
         # when value is bound to the field, it must match the expected value
         return self.parse(self.value)
 
     def parse(self, value):
+        """Return a boolean using the configured expectation. Missing input is false."""
         if isinstance(value, bool):
             return value
         if value is None:
@@ -363,16 +348,14 @@ class BooleanField(Field):
 
 
 class SelectField(Field):
-    """
-    Field for dealing with select lists.
+    """Supply ``choices`` as a sequence of (key, label) pairs.
 
-    The ``choices`` argument is used to specify the list of value-label pairs
-    that are used to present the valid choices in the interface. The field
-    value is then checked against the list of value and the parser validates
-    whether the supplied value is among the valid ones.
+    Keys are compared as strings. With no choices every input fails.
+    An empty string needs a matching key. A ``None`` key matches both
+    missing input and the literal string ``'None'``. Use an empty string
+    key for a placeholder that should fail ``Required()``.
 
-    :Python type: str (unicode in Python 2.x)
-    :type: select
+    :HTML input type: ``select``
     """
 
     type = 'select'
@@ -387,6 +370,9 @@ class SelectField(Field):
                                           **options)
 
     def parse(self, value):
+        """Return matching input as text, preserving a matched ``None``.
+        Raise ``ValueError`` when no key matches.
+        """
         chosen = str(value)
         for (candidate, label) in self.choices:
             if str(candidate) == chosen:

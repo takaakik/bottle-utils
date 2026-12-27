@@ -25,14 +25,12 @@ basestring = str
 
 
 def to_unicode(v, encoding='utf8'):
-    """
-    Convert a value to Unicode string (or just string in Py3). This function
-    can be used to ensure string is a unicode string. This may be useful when
-    input can be of different types (but meant to be used when input can be
-    either bytestring or Unicode string), and desired output is always Unicode
-    string.
+    """Return text, keeping an existing ``str`` unchanged.
 
-    The ``encoding`` argument is used to specify the encoding for bytestrings.
+    Decode bytes with ``encoding`` (UTF-8 by default). Invalid bytes can
+    raise ``UnicodeDecodeError``. If decoding raises ``AttributeError`` or
+    ``UnicodeEncodeError``, use ``str(v)`` instead. This also handles values
+    without a decoder, including numbers and ``None``.
     """
     if isinstance(v, str):
         return v
@@ -43,13 +41,12 @@ def to_unicode(v, encoding='utf8'):
 
 
 def to_bytes(v, encoding='utf8'):
-    """
-    Convert a value to bytestring (or just string in Py2). This function is
-    useful when desired output is always a bytestring, and input can be any
-    type (although it is intended to be used with strings and bytestrings).
+    """Return bytes, keeping an existing ``bytes`` value unchanged.
 
-    The ``encoding`` argument is used to specify the encoding of the resulting
-    bytestring.
+    Encode text using ``encoding`` (UTF-8 by default), silently dropping
+    unencodable characters. On ``AttributeError``, including when the value
+    has no encoder, encode ``str(v)`` strictly. This fallback can raise
+    ``UnicodeEncodeError``. An unknown codec can raise ``LookupError``.
     """
     if isinstance(v, bytes):
         return v
@@ -60,11 +57,11 @@ def to_bytes(v, encoding='utf8'):
 
 
 def attr_escape(attr):
-    """
-    Escape ``attr`` string containing HTML attribute value. This function
-    escapes certain characters that are undesirable in HTML attribute values.
-    Functions that construct attribute values using user-supplied data should
-    escape the values using this function.
+    """Escape text for a double-quoted HTML attribute value.
+
+    Replace ampersands, double quotes, carriage returns, newlines and tabs.
+    Single quotes remain literal. Supply the surrounding double quotes
+    separately. This function does not validate names or URL schemes.
     """
     for s, r in ESCAPE_MAPPING:
         attr = attr.replace(s, r)
@@ -72,11 +69,11 @@ def attr_escape(attr):
 
 
 def html_escape(html):
-    """
-    Escape ``html`` strning containing HTML. This function escapes characters
-    that are not desirable in HTML markup, when the source string should
-    represent text content only. User-supplied data that should appar in markup
-    should be escaped using this function.
+    """Escape plain text for insertion into HTML element content.
+
+    Escape angle brackets as well as the characters handled by
+    :func:`attr_escape`. Apply once. Already escaped entities will have
+    their ampersands escaped again. See :doc:`html` for rendering examples.
     """
     for s, r in HTML_ESCAPE_MAPPING:
         html = html.replace(s, r)
@@ -95,14 +92,13 @@ def _urlparts(req):
 
 
 def full_url(path='/'):
-    """
-    Convert a specified path to full URL based on request data. This function
-    uses the current request context information about the request URL to
-    construct a full URL using specified path. In particular it uses
-    ``bottle.request.urlparts`` to obtain information about scheme, hostname,
-    and port (if any). Explicit standard ports are retained.
+    """Return an absolute URL built from the current Bottle request.
 
-    Because it uses the request context, it cannot be called outside a request.
+    Include the scheme and hostname, enclosing IPv6 addresses in brackets.
+    Keep explicit nonzero ports, including 80 and 443. Append ``path``
+    (default ``/``) verbatim. Include a leading slash and any desired mount
+    or query yourself. The request host is not validated. Compare
+    :func:`bottle_utils.html.full_url`, which omits both standard ports.
     """
     parts = _urlparts(request)
     hostname = parts.hostname
@@ -115,10 +111,10 @@ def full_url(path='/'):
 
 
 def urlquote(s):
-    """
-    Quote (URL-encode) a string with Unicode support. This is a simple wrapper
-    for ``urllib.parse.quote`` that converts the input to
-    UTF-8-encoded bytestring before quoting.
+    """Return percent-encoded text using :func:`to_bytes` and UTF-8.
+
+    Slashes remain literal. Spaces become ``%20`` and literal plus signs
+    become ``%2B``. Supply unquoted input.
     """
     s = to_bytes(s)
     return quote(s)

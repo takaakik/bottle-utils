@@ -1,6 +1,94 @@
 Form handling and validation (``bottle_utils.form``)
 ====================================================
 
+Validation without a request
+----------------------------
+
+A plain dictionary works without a running Bottle application. This
+example uses field processors and a custom validator. Import validators
+explicitly, including ``LengthValidator`` when needed.
+
+.. code-block:: python
+
+    from bottle_utils.form import Form, Required, StringField, ValidationError, Validator
+
+    class StartsWithLetter(Validator):
+        messages = {'initial': 'Start with a letter.'}
+
+        def validate(self, value):
+            if value and not value[0].isalpha():
+                raise ValidationError('initial')
+
+    class CodeForm(Form):
+        code = StringField('Code', validators=[Required(), StartsWithLetter()],
+                           messages={'required': 'Enter a code.'})
+
+        def preprocess_code(self, value):
+            return value.strip() if value is not None else ''
+
+        def postprocess_code(self, value):
+            return value.upper()
+
+    form = CodeForm({'code': ' 123 '})
+    assert not form.is_valid()
+    assert form.code.error == 'Start with a letter.'
+    form.code.bind_value(' ab ')
+    assert form.is_valid()
+    assert form.code.value == ' ab '
+    assert form.processed_data == {'code': 'AB'}
+
+How a validation pass works
+---------------------------
+
+Declare fields on the form class without a ``name`` keyword. Each instance
+gets its own fields. Passing a mapping binds ``data.get(field_name)`` to
+both ``field.value`` and ``field.processed_value``. A missing key binds
+``None``. Constructing the form without data leaves fields unbound for
+initial display. Changing the original mapping does not rebind a field.
+
+Each ``form.is_valid()`` clears previous errors, empties the same
+``processed_data`` dictionary and resets working values from raw input.
+For each field in declaration order, the form:
+
+1. Calls ``preprocess_<name>`` if present, starting from ``field.value``.
+2. Calls ``Field.parse()`` on the working value.
+3. Runs validators in order against the parsed value.
+4. Calls ``postprocess_<name>`` if present.
+5. Stores the successful result in ``processed_data`` under the field name.
+
+A conversion ``ValueError`` becomes a field error with key ``generic``.
+A ``ValidationError`` from a processor or validator stops that field.
+Other fields still run. Only if every field passes does ``Form.validate()``
+run once to check relationships between fields. The booking example
+below shows how to reject multiple seats without a group booking.
+
+Check the boolean result before accepting the form. On failure,
+``processed_data`` still contains successful fields, even all fields if
+only the form-level check failed. Use ``form.processed_data.copy()``
+to keep a snapshot before another pass. Binding a replacement clears
+that field's error immediately. Run ``form.is_valid()`` again to refresh
+the form error and results. Standalone ``field.is_valid()`` starts from
+``processed_value``, so bind fresh input before validating it independently.
+
+Messages and translations
+-------------------------
+
+Read ``field.error`` for a field failure and ``form.error`` for a failure
+raised by ``Form.validate()``. Either can be empty while the other has a
+message. Built-in messages resolve lazily against the current request's
+translator and use English when no translator is configured. Evaluate
+them while that request is active. Plain custom strings are used as
+supplied. See :doc:`i18n` for lazy translations.
+
+A validator instance can override its class templates with ``messages``.
+Field construction merges validator templates in order over the field's
+defaults, then applies field-level overrides. Form-level overrides are
+separate. Raise ``ValidationError`` with a key and optional named format
+parameters. A missing message uses the generic fallback. For example,
+``IntegerField(messages={'generic': 'Enter a whole number.'})`` customizes
+conversion failures. Keep placeholders consistent with each error's
+parameters and escape rendered messages as ordinary text.
+
 A form with GET and POST
 ------------------------
 
@@ -93,6 +181,49 @@ contents from ``upload.file``. Bottle exposes the submitted name as
 ``upload.raw_filename`` and a sanitized name as ``upload.filename``.
 Validate file content and choose a safe storage location separately.
 
+The following in-process example uses WebTest from the test dependency
+group. The client submits a multipart form with a CSRF token. The test
+key lasts for this example only. Use a persistent secret in deployment.
+This example checks binding only and does not store the file.
+
+.. code-block:: python
+
+    import secrets
+    from bottle import Bottle, request
+    from webtest import TestApp
+    from bottle_utils.csrf import csrf_protect, csrf_token
+    from bottle_utils.form import FileField, Form, Required, StringField
+
+    class UploadForm(Form):
+        title = StringField(validators=[Required()])
+        attachment = FileField(validators=[Required()])
+
+    app = Bottle()
+    app.config['csrf.secret'] = secrets.token_hex(32)
+
+    @app.get('/')
+    @csrf_token
+    def token():
+        return request.csrf_token
+
+    @app.post('/')
+    @csrf_protect
+    def upload():
+        form = UploadForm(request.POST)
+        if not form.is_valid():
+            return dict(valid=False)
+        data = form.processed_data
+        return dict(valid=True, title=data['title'], filename=data['attachment'].filename)
+
+    client = TestApp(app)
+    fields = {'title': '日本語 한국어 🙂', '_csrf_token': client.get('/').text}
+    result = client.post('/', fields, upload_files=[('attachment', 'empty.txt', b'')])
+    assert result.json == dict(valid=True, title=fields['title'], filename='empty.txt')
+
+Treat both filename and content as external input. Do not trust a
+sanitized filename to establish file type, uniqueness or permission to
+write a path. Apply application-specific limits and content checks.
+
 Field behavior
 --------------
 
@@ -109,6 +240,33 @@ Field behavior
 * ``form.field_errors`` and ``form.field_messages`` expose message definitions
   for all fields. Read ``field.error`` and ``form.error`` after validation
   for the current field and form-level messages.
+
+The following declarations illustrate additional field types. An
+``EmailField`` alone accepts arbitrary text. The date is checked but
+keeps its spelling, and a numeric choice key matches submitted text.
+
+.. code-block:: python
+
+    from bottle_utils.form import (
+        DateField, EmailField, FloatField, Form, InRangeValidator, SelectField,
+    )
+
+    class Entry(Form):
+        contact = EmailField()
+        day = DateField()
+        score = FloatField(validators=[InRangeValidator(0, 10)])
+        category = SelectField(choices=[(1, 'Standard'), (2, 'Other')])
+
+    entry = Entry({'day': '2024-02-29', 'score': '0', 'category': '1'})
+    assert entry.is_valid()
+    assert entry.processed_data == {
+        'contact': '', 'day': '2024-02-29', 'score': 0.0, 'category': '1',
+    }
+    entry.day.bind_value('2023-02-29')
+    entry.score.bind_value('NaN')
+    assert not entry.is_valid()
+    assert entry.day.error and entry.score.error
+    assert entry.processed_data == {'contact': '', 'category': '1'}
 
 Validation
 ----------
@@ -138,17 +296,6 @@ Fields
 
 Forms
 -----
-
-To correct an input, call ``field.bind_value(new_value)`` and then
-``form.is_valid()``. Binding clears that field's error immediately. The next
-form validation clears all errors and rebuilds ``processed_data`` in place.
-Copy the dictionary first if you need to keep a previous result.
-
-Each pass starts with the raw ``field.value``. The field's ``processed_value``
-holds the intermediate results of preprocessing, parsing and postprocessing.
-After validation, ``processed_data`` contains the successful fields from that
-pass, even if the form is invalid. Check the return value of
-``form.is_valid()`` before accepting the form as a whole.
 
 .. automodule:: bottle_utils.form.forms
    :members:
