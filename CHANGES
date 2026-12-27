@@ -1,4 +1,7 @@
 Unreleased
+  - Fix send_file() to return 206 for the first satisfiable byte range
+    and include Content-Range in 416 responses. Match the bytes unit
+    case-insensitively and ignore unknown units and Range on non-GET requests.
   - Fix iter_read_range() on non-seekable streams. Skip the requested
     offset in bounded chunks, handling short reads and stopping at EOF.
     Non-positive chunk sizes now raise ValueError before any I/O.

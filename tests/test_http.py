@@ -61,11 +61,14 @@ def file_client():
     app = bottle.Bottle()
     app.config['catchall'] = False
     with ExitStack() as streams:
-        @app.get('/<filename>')
+        @app.route('/<filename>', method=['GET', 'POST'])
         def download(filename):
-            data = b'hello' if filename == 'hello.txt' else DATA
+            data = {'hello.txt': b'hello', 'empty.png': b''}.get(filename, DATA)
             size = None if filename == 'stream.png' else len(data)
-            stream = streams.enter_context(BytesIO(data))
+            factory = Pipe if filename == 'pipe.png' else BytesIO
+            stream = streams.enter_context(factory(data))
+            if filename == 'nonseek.png':
+                stream = NonSeekable(stream)
             return send_file(stream, filename, size=size, timestamp=946684800)
 
         yield TestApp(app)
@@ -182,11 +185,12 @@ def test_iter_read_range_nonseekable(offset, length, chunksize):
         assert source.tell() == min(reference.tell(), len(DATA))
 
 
-def test_iter_read_range_unsupported_seek():
-    class Pipe(BytesIO):
-        def seek(self, offset, whence=0):
-            raise UnsupportedOperation('not seekable')
+class Pipe(BytesIO):
+    def seek(self, offset, whence=0):
+        raise UnsupportedOperation('not seekable')
 
+
+def test_iter_read_range_unsupported_seek():
     with Pipe(b'abcdef') as stream:
         assert list(iter_read_range(stream, 2, 3)) == [b'cde']
         assert not stream.closed
@@ -225,3 +229,62 @@ def test_iter_read_range_invalid_chunksize(chunksize):
         with pytest.raises(ValueError, match='chunksize'):
             list(iter_read_range(stream, 2, 1, chunksize))
         assert stream.tell() == 0
+
+
+@pytest.mark.parametrize('filename, value, start, end', [
+    ('image.png', 'bytes=0-0', 0, 0),
+    ('image.png', 'bytes=2-3', 2, 3),
+    ('image.png', 'bytes=5-5', 5, 5),
+    ('image.png', 'bytes=5-99', 5, 5),
+    ('image.png', 'bytes=0-5', 0, 5),
+    ('image.png', 'bytes=2-', 2, 5),
+    ('image.png', 'bytes=-2', 4, 5),
+    ('image.png', 'bytes=-9', 0, 5),
+    ('image.png', 'bytes=0-1,4-5', 0, 1),
+    ('image.png', 'bytes=9-,3-', 3, 5),
+    ('image.png', 'Bytes=2-3', 2, 3),
+    ('nonseek.png', 'bytes=2-3', 2, 3),
+    ('pipe.png', 'bytes=2-3', 2, 3),
+])
+def test_send_file_range(file_client, filename, value, start, end):
+    response = file_client.get('/' + filename, headers={'Range': value}, status=206)
+    assert response.body == DATA[start:end + 1]
+    assert response.headers['Content-Length'] == str(end - start + 1)
+    assert response.headers['Content-Range'] == f'bytes {start}-{end}/{len(DATA)}'
+    assert response.headers['Accept-Ranges'] == 'bytes'
+    assert response.headers['Content-Type'] == 'image/png'
+    assert response.headers['Last-Modified'] == MODIFIED
+
+
+@pytest.mark.parametrize('value', ['bytes=6-', 'bytes=-0', 'bytes=3-2', 'bytes=abc'])
+def test_send_file_unsatisfiable_range(file_client, value):
+    response = file_client.get('/image.png', headers={'Range': value}, status=416)
+    assert response.headers['Content-Range'] == f'bytes */{len(DATA)}'
+    assert response.headers['Content-Length'] == str(len(response.body))
+    assert len(response.body) != len(DATA)
+
+
+@pytest.mark.parametrize('method, value', [
+    ('get', 'items=2-3'),
+    ('head', 'bytes=2-3'),
+    ('head', 'bytes=6-'),
+    ('post', 'bytes=2-3'),
+    ('post', 'bytes=6-'),
+])
+def test_send_file_ignored_range(file_client, method, value):
+    request = getattr(file_client, method)
+    response = request('/image.png', headers={'Range': value}, status=200)
+    assert response.body == (b'' if method == 'head' else DATA)
+    assert response.headers['Content-Length'] == str(len(DATA))
+    assert 'Content-Range' not in response.headers
+    assert response.headers['Accept-Ranges'] == 'bytes'
+    assert response.headers['Content-Type'] == 'image/png'
+    assert response.headers['Last-Modified'] == MODIFIED
+
+
+def test_send_file_empty_ignores_range(file_client):
+    response = file_client.get('/empty.png', headers={'Range': 'bytes=0-0'}, status=200)
+    assert response.body == b''
+    assert 'Content-Range' not in response.headers
+    assert response.headers['Content-Type'] == 'image/png'
+    assert response.headers['Last-Modified'] == MODIFIED

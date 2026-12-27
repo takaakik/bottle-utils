@@ -202,14 +202,18 @@ def send_file(content, filename, size=None, timestamp=None):
     if size:
         headers['Accept-Ranges'] = 'bytes'
 
-    ranges = request.environ.get('HTTP_RANGE')
-    if ranges and size:
-        ranges = list(parse_range_header(ranges, size))
-        if not ranges:
-            return HTTPError(416, "Request Range Not Satisfiable")
-        start, end = ranges[0]
+    ranges = request.environ.get('HTTP_RANGE', '')
+    if request.method == 'GET' and size and ranges[:6].lower() == 'bytes=':
+        # Bottle expects lowercase bytes= and skips unsatisfiable ranges.
+        first = next(parse_range_header('bytes=' + ranges[6:], size), None)
+        if first is None:
+            error = HTTPError(416, "Request Range Not Satisfiable")
+            error['Content-Range'] = 'bytes */%d' % size
+            return error
+        start, end = first
         headers['Content-Range'] = 'bytes %d-%d/%d' % (start, end - 1, size)
         headers['Content-Length'] = str(end - start)
         content = iter_read_range(content, start, end - start)
+        return HTTPResponse(content, status=206, **headers)
     return HTTPResponse(content, **headers)
 
