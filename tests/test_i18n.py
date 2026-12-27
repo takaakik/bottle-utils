@@ -8,17 +8,31 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
+import gettext
 from collections import UserDict
 from collections.abc import MutableMapping
 from types import MappingProxyType
 from unittest import mock
+from urllib.parse import urlsplit
 
 import bottle
+import pytest
 import webtest
 
 import bottle_utils.i18n as mod
 
-MOD = 'bottle_utils.i18n.'
+
+@pytest.fixture
+def app(monkeypatch):
+    monkeypatch.setattr(bottle.BaseTemplate, 'defaults', {})
+    return bottle.Bottle()
+
+
+@pytest.fixture
+def req(app, monkeypatch):
+    req = bottle.BaseRequest({'bottle.app': app})
+    monkeypatch.setattr(mod, 'request', req)
+    return req
 
 
 def is_lazy(obj):
@@ -58,58 +72,52 @@ def test_gettext_string():
     assert is_lazy(s), "Should be a lazy object"
 
 
-@mock.patch(MOD + 'request')
-@mock.patch(MOD + 'to_unicode')
-def test_lazy_gettext_request(to_unicode, req):
-    _ = mod.lazy_gettext
-    s = _('foo')
-    s = s._eval()
-    to_unicode.assert_called_once_with(req.gettext.gettext.return_value)
-    assert s == to_unicode.return_value
+@pytest.mark.parametrize('plural', [False, True])
+def test_lazy_translation_request(req, plural):
+    req.gettext = mock.create_autospec(gettext.NullTranslations, instance=True)
+    translate = req.gettext.ngettext if plural else req.gettext.gettext
+    translate.return_value = '日本語'
+    args = ('singular', 'plural', 1) if plural else ('foo',)
+    factory = mod.lazy_ngettext if plural else mod.lazy_gettext
+    with mock.patch.object(mod, 'to_unicode', wraps=mod.to_unicode) as convert:
+        text = factory(*args)
+        translate.assert_not_called()
+        convert.assert_not_called()
+        assert str(text) == '日本語'
+        translate.assert_called_once_with(*args)
+        convert.assert_called_once_with('日本語')
 
 
-@mock.patch(MOD + 'request')
-@mock.patch(MOD + 'to_unicode')
-def test_lazy_ngettext_request(to_unicode, req):
-    _ = mod.lazy_ngettext
-    s = _('singular', 'plural', 1)
-    s = s._eval()
-    to_unicode.assert_called_once_with(req.gettext.ngettext.return_value)
-    assert s == to_unicode.return_value
-
-
-@mock.patch(MOD + 'lazy_gettext')
-def test_lazy_pgettext(lazy_gettext):
+@mock.patch.object(mod, 'lazy_gettext', wraps=mod.lazy_gettext)
+def test_lazy_pgettext(lazy_gettext, req):
+    req.gettext = gettext.NullTranslations()
     ret = mod.lazy_pgettext('foo', 'bar')
     lazy_gettext.assert_called_once_with(
         '%s%s%s' % ('foo', mod.CONTEXT_SEPARATOR, 'bar'))
-    assert ret == lazy_gettext.return_value
+    assert is_lazy(ret)
+    assert str(ret) == 'foo' + mod.CONTEXT_SEPARATOR + 'bar'
 
 
-@mock.patch(MOD + 'lazy_ngettext')
-def test_lazy_npgettext(lazy_ngettext):
+@mock.patch.object(mod, 'lazy_ngettext', wraps=mod.lazy_ngettext)
+def test_lazy_npgettext(lazy_ngettext, req):
+    req.gettext = gettext.NullTranslations()
     ret = mod.lazy_npgettext('foo', 'bar', 'baz', 1)
     lazy_ngettext.assert_called_once_with(
         '%s%s%s' % ('foo', mod.CONTEXT_SEPARATOR, 'bar'),
         '%s%s%s' % ('foo', mod.CONTEXT_SEPARATOR, 'baz'),
         1)
-    assert ret == lazy_ngettext.return_value
+    assert is_lazy(ret)
+    assert str(ret) == 'foo' + mod.CONTEXT_SEPARATOR + 'bar'
 
 
-@mock.patch(MOD + 'request')
-def test_full_path(req):
-    req.fullpath = '/'
-    req.query_string = ''
-    s = mod.full_path()
-    assert s == '/', "Should return '/', got '%s'" % s
-    req.fullpath = '/foo/bar'
-    req.query_string = ''
-    s = mod.full_path()
-    assert s == '/foo/bar', "Should return '/foo/bar', got '%s'" % s
-    req.fullpath = '/foo/bar'
-    req.query_string = 'foo=bar'
-    s = mod.full_path()
-    assert s == '/foo/bar?foo=bar', "Should return everything, got '%s'" % s
+@pytest.mark.parametrize('path, query, expected', [
+    ('/', '', '/'),
+    ('/foo/bar', '', '/foo/bar'),
+    ('/foo/bar', 'foo=bar', '/foo/bar?foo=bar'),
+])
+def test_full_path(req, path, query, expected):
+    req.environ.update(PATH_INFO=path, QUERY_STRING=query)
+    assert mod.full_path() == expected
 
 
 def test_i18n_returns_lazy():
@@ -117,27 +125,21 @@ def test_i18n_returns_lazy():
     assert is_lazy(s), "Should be a lazy object"
 
 
-@mock.patch(MOD + 'request')
-def test_i18n_path(req):
-    req.locale = 'en_US'
-    s = mod.i18n_path('/foo')
-    assert s == '/en_US/foo'
-    req.locale = 'es_ES'
-    s = mod.i18n_path('/foo')
-    assert s == '/es_ES/foo'
+@pytest.mark.parametrize('locale', ['en_US', 'es_ES'])
+def test_i18n_path(req, locale):
+    path = mod.i18n_path('/foo')
+    req.locale = locale
+    assert path == '/' + locale + '/foo'
 
 
-@mock.patch(MOD + 'request')
 def test_i18n_custom_locale(req):
     req.locale = 'en_US'
     s = mod.i18n_path('/foo', locale='es_ES')
     assert s == '/es_ES/foo', "Should return specified locale instead"
 
 
-@mock.patch(MOD + 'request')
 def test_i18n_current_path(req):
-    req.fullpath = '/foo/bar/baz'
-    req.query_string = 'foo=bar'
+    req.environ.update(PATH_INFO='/foo/bar/baz', QUERY_STRING='foo=bar')
     s = mod.i18n_path(locale='en_US')
     assert s == '/en_US/foo/bar/baz?foo=bar', "Should return localized path"
 
@@ -147,35 +149,26 @@ def test_i18n_url_returns_lazy():
     assert is_lazy(s), "Should be a lazy object"
 
 
-@mock.patch.object(mod, 'quoted_url')
-@mock.patch.object(mod, 'request')
-@mock.patch.object(mod, 'i18n_path')
-def test_i18n_path_calls_get_url(i18n_path, req, quoted_url):
-    s = mod.i18n_url('foo', bar=2)
-    s._eval()
-    quoted_url.assert_called_once_with('foo', bar=2)
+@pytest.mark.parametrize('params, expected', [
+    ({}, '/en/foo/2/'),
+    ({'locale': 'es'}, '/es/foo/2/'),
+])
+def test_i18n_url_route(app, params, expected):
+    app.get('/foo/<bar>/', name='foo')(lambda bar: bar)
+
+    @app.get('/build')
+    def build_url():
+        bottle.request.locale = 'en'
+        url = mod.i18n_url('foo', bar=2, **params)
+        build.assert_not_called()
+        return dict(matches=url == expected)
+
+    with mock.patch.object(mod, 'quoted_url', wraps=mod.quoted_url) as build:
+        assert webtest.TestApp(app).get('/build').json == {'matches': True}
+        build.assert_called_once_with('foo', bar=2)
 
 
-@mock.patch.object(mod, 'quoted_url')
-@mock.patch.object(mod, 'request')
-def test_i18n_url_prefixes_get_url_results(req, quoted_url):
-    quoted_url.return_value = '/foo/2/'
-    req.locale = 'en'
-    s = mod.i18n_url('foo', bar=2)
-    assert s == '/en/foo/2/'
-
-
-@mock.patch.object(mod, 'quoted_url')
-@mock.patch.object(mod, 'request')
-def test_i18n_url_locale_override(req, quoted_url):
-    quoted_url.return_value = '/foo/2/'
-    req.locale = 'en'
-    s = mod.i18n_url('foo', bar=2, locale='es')
-    assert s == '/es/foo/2/'
-
-
-def test_i18n_url_with_encoded_query():
-    app = bottle.Bottle()
+def test_i18n_url_with_encoded_query(app):
     app.get('/detail/<word>', name='detail')(lambda word: word)
 
     @app.get('/build')
@@ -193,11 +186,10 @@ def test_i18n_url_with_encoded_query():
     assert response.json == dict(current=True, override=True)
 
 
-@mock.patch(MOD + 'request')
-@mock.patch(MOD + 'template')
-def test_i18n_view_mapping_results(template, request):
+@mock.patch.object(mod, 'template', autospec=True)
+def test_i18n_view_mapping_results(template, req):
     assert mod.DictMixin is MutableMapping
-    request.locale = 'EN'
+    req.locale = 'EN'
     view = mod.i18n_view('page', title='default', page=1)
     data = UserDict(title='custom')
     view(lambda: data)()
@@ -211,31 +203,33 @@ def test_api_version():
     assert mod.I18NPlugin.api == 2, "Should be version 2"
 
 
-@mock.patch(MOD + 'gettext.translation')
-@mock.patch(MOD + 'BaseTemplate')
-def test_initialization_attrs(BaseTemplate, translation):
-    app = mock.Mock()
+@pytest.fixture
+def translation():
+    with mock.patch.object(gettext, 'translation', autospec=True,
+                           return_value=gettext.NullTranslations()) as load:
+        yield load
+
+
+def test_initialization_attrs(app, translation):
     langs = [('foo', 'bar')]
-    ret = mod.I18NPlugin(app, langs, default_locale='foo',
-                         locale_dir='nonexistent')
-    assert ret.app == app, "Should have app attribute"
-    assert ret.langs == langs, "Should have langs attribute"
-    assert ret.locales == ['foo'], "Should have locales attribute"
-    assert ret.default_locale == 'foo', "Should have default_locale attr"
-    assert ret.domain == 'messages', "Should have default domain"
-    assert 'foo' in ret.gettext_apis, "Should have gettext API for locale"
-
-    tret = translation.return_value
-    assert ret.gettext_apis['foo'] == tret, "Translation API for locale"
+    plugin = mod.I18NPlugin(app, langs, default_locale='foo',
+                            locale_dir='nonexistent')
+    assert plugin.app is app
+    assert plugin.langs == langs
+    assert plugin.locales == ['foo']
+    assert plugin.default_locale == 'foo'
+    assert plugin.domain == 'messages'
+    translation.assert_called_once_with('messages', 'nonexistent', languages=['foo'])
+    assert plugin.gettext_apis['foo'] is translation.return_value
 
 
-@mock.patch(MOD + 'gettext.translation')
-@mock.patch(MOD + 'BaseTemplate')
-def test_initialization_update_template_basics(BaseTemplate, translation):
-    app = mock.Mock()
+def test_initialization_update_template_basics(app, translation):
     langs = [('foo', 'bar')]
-    mod.I18NPlugin(app, langs, default_locale='foo', locale_dir='nonexistent')
-    BaseTemplate.defaults.update.assert_called_once_with({
+    defaults = bottle.BaseTemplate.defaults
+    with mock.patch.object(bottle.BaseTemplate, 'defaults', wraps=defaults) as spy:
+        mod.I18NPlugin(app, langs, default_locale='foo', locale_dir='nonexistent')
+    spy.update.assert_called_once_with(defaults)
+    assert defaults == {
         '_': mod.lazy_gettext,
         'gettext': mod.lazy_gettext,
         'ngettext': mod.lazy_ngettext,
@@ -244,39 +238,87 @@ def test_initialization_update_template_basics(BaseTemplate, translation):
         'i18n_path': mod.i18n_path,
         'i18n_url': mod.i18n_url,
         'languages': langs,
-    })
+    }
 
 
-@mock.patch(MOD + 'gettext.translation')
-@mock.patch(MOD + 'BaseTemplate')
-def test_initialization_install_plugin(BaseTemplate, translation):
-    app = mock.Mock()
-    langs = [('foo', 'bar')]
-    ret = mod.I18NPlugin(app, langs, default_locale='foo',
-                         locale_dir='nonexistent')
-    app.install.assert_called_once_with(ret)
+@pytest.mark.parametrize('disabled', [False, True])
+def test_plugin_installation(app, translation, disabled):
+    with mock.patch.object(app, 'install', wraps=app.install) as install:
+        plugin = mod.I18NPlugin(app, [('foo', 'bar')], 'foo', 'nonexistent',
+                                noplugin=disabled)
+        if disabled:
+            install.assert_not_called()
+        else:
+            install.assert_called_once_with(plugin)
+    assert (plugin in app.plugins) is not disabled
 
 
-@mock.patch(MOD + 'gettext.translation')
-@mock.patch(MOD + 'BaseTemplate')
-def test_initialization_no_plugin(BaseTemplate, translation):
-    app = mock.Mock()
-    langs = [('foo', 'bar')]
-    mod.I18NPlugin(app, langs, default_locale='foo',
-                   locale_dir='nonexistent', noplugin=True)
-    assert not app.install.called, "Should not install the plugin"
-
-
-@mock.patch(MOD + 'gettext.translation')
-@mock.patch(MOD + 'BaseTemplate')
-@mock.patch(MOD + 'warn')
-def test_initialization_warn(warn, BaseTemplate, translation):
-    def raise_os_error(*args, **kwargs):
-        raise OSError('lamma crapped itself')
-    translation.side_effect = raise_os_error
-    app = mock.Mock()
+def test_initialization_warn(app, translation):
+    translation.side_effect = OSError('Missing catalog')
     langs = [('foo', 'bar'), ('bar', 'baz')]
-    mod.I18NPlugin(app, langs, default_locale='foo',
-                   locale_dir='nonexistent', noplugin=True)
-    wcc = warn.call_count
-    assert wcc == 2, "Should be called 2 times, got %s" % wcc
+    with pytest.warns(mod.I18NWarning) as warnings:
+        plugin = mod.I18NPlugin(app, langs, 'foo', 'nonexistent', noplugin=True)
+    assert [str(w.message) for w in warnings] == [
+        "No MO file found for 'foo' locale",
+        "No MO file found for 'bar' locale",
+    ]
+    assert plugin.gettext_apis == {'foo': gettext, 'bar': gettext}
+
+
+@pytest.fixture
+def client(app, translation):
+    english = gettext.NullTranslations()
+    french = mock.create_autospec(gettext.NullTranslations, instance=True)
+    french.gettext.return_value = 'Bonjour'
+    translation.side_effect = [english, french]
+    plugin = mod.I18NPlugin(app, [('en', 'English'), ('fr', 'Français')],
+                            'en', 'nonexistent')
+    greeting = mod.lazy_gettext('Hello')
+
+    @app.get('/page')
+    def page():
+        return dict(locale=bottle.request.locale, path=bottle.request.original_path,
+                    greeting=str(greeting))
+
+    @app.get('/plain', no_i18n=True)
+    def plain():
+        return dict(locale=bottle.request.locale, greeting=str(greeting))
+
+    return webtest.TestApp(plugin)
+
+
+def test_locale_redirect_and_cookie(client):
+    first = client.get('/page', status=302)
+    assert urlsplit(first.location).path == '/en/page'
+    assert first.follow().json == dict(locale='en', path='/en/page', greeting='Hello')
+    assert client.cookies['locale'] == 'en'
+    assert client.get('/FR/page').json == dict(locale='fr', path='/FR/page',
+                                               greeting='Bonjour')
+    assert client.cookies['locale'] == 'fr'
+    again = client.get('/page', status=302)
+    assert urlsplit(again.location).path == '/fr/page'
+    assert again.follow().json['greeting'] == 'Bonjour'
+    assert client.get('/en/page').json['greeting'] == 'Hello'
+
+
+def test_no_i18n_route(client):
+    client.get('/fr/page')
+    res = client.get('/plain', status=200)
+    assert res.json == dict(locale='fr', greeting='Hello')
+    assert 'Set-Cookie' not in res.headers
+
+
+@pytest.mark.parametrize('locale', ['en', 'fr'])
+@mock.patch.object(mod, 'template', autospec=True)
+def test_localized_template(template, client, app, locale):
+    template.side_effect = lambda name, **data: bottle.SimpleTemplate(
+        source=name + ': {{title}} {{page}}').render(**data)
+
+    @app.get('/view')
+    @mod.i18n_view('page', title='default', page=1)
+    def view():
+        return {'title': 'A & B'}
+
+    res = client.get('/' + locale + '/view')
+    template.assert_called_once_with('page_' + locale, title='A & B', page=1)
+    assert res.text == 'page_' + locale + ': A &amp; B 1'
