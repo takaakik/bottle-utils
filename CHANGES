@@ -1,4 +1,10 @@
 Unreleased
+  - send_file() takes ownership of the supplied stream. Like full GETs,
+    range responses now close it, including on early termination. HEAD,
+    304 and 416 close it immediately. Do not reuse these streams.
+    Standalone iter_read_range() leaves the stream open.
+  - Send Content-Length: 0 for known empty files and omit Content-Length
+    on HEAD when the size is unknown.
   - Evaluate If-Modified-Since only for GET and HEAD without If-None-Match.
     Compare at Last-Modified precision, including timestamp zero. Ignore
     invalid or multiple dates, including legacy semicolon suffixes.

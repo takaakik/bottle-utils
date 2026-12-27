@@ -6,6 +6,7 @@ from io import BytesIO, UnsupportedOperation
 import bottle
 import pytest
 from webtest import TestApp
+from webtest import TestRequest as WSGIRequest
 
 from bottle_utils.http import (format_ts, get_mimetype, iter_read_range,
                                no_cache, send_file)
@@ -374,3 +375,152 @@ def test_send_file_empty_ignores_range(file_client):
     assert 'Content-Range' not in response.headers
     assert response.headers['Content-Type'] == 'image/png'
     assert response.headers['Last-Modified'] == MODIFIED
+
+
+class TrackedStream(BytesIO):
+    def __init__(self, data, fail_at=None):
+        super().__init__(data)
+        self.reads = self.closes = 0
+        self.fail_at = fail_at
+
+    def read(self, size=-1):
+        self.reads += 1
+        if self.reads == self.fail_at:
+            raise OSError('read failed')
+        # Force multiple chunks even for the small test payload.
+        return super().read(min(size, 2))
+
+    def close(self):
+        self.closes += 1
+        super().close()
+
+
+def stream_app(stream, size=len(DATA)):
+    app = bottle.Bottle()
+    app.config['catchall'] = False
+
+    @app.get('/')
+    def download():
+        return send_file(stream, 'image.png', size=size, timestamp=946684800)
+
+    return app
+
+
+@pytest.mark.parametrize('method, headers, status, body', [
+    ('get', {}, 200, DATA),
+    ('get', {'Range': 'bytes=1-4'}, 206, DATA[1:5]),
+    ('head', {}, 200, b''),
+    ('get', {'If-Modified-Since': MODIFIED}, 304, b''),
+    ('get', {'Range': 'bytes=6-'}, 416, None),
+])
+def test_send_file_closes_stream(method, headers, status, body):
+    with TrackedStream(DATA) as stream:
+        client = TestApp(stream_app(stream))
+        response = getattr(client, method)('/', headers=headers, status=status)
+        if body is not None:
+            assert response.body == body
+        if not body:
+            assert stream.reads == 0
+        assert stream.closed and stream.closes == 1
+
+
+@pytest.mark.parametrize('headers', [{}, {'Range': 'bytes=0-4'}])
+@pytest.mark.parametrize('consume_first', [False, True])
+def test_send_file_wsgi_early_close(headers, consume_first):
+    with TrackedStream(DATA) as stream:
+        environ = WSGIRequest.blank('/', headers=headers).environ
+        result = stream_app(stream)(environ, lambda *args: None)
+        try:
+            if consume_first:
+                assert next(iter(result)) == DATA[:2]
+            assert not stream.closed
+        finally:
+            result.close()
+        assert stream.closed and stream.closes == 1
+        assert stream.reads <= 1
+
+
+def test_send_file_unstarted_range_body_close():
+    with TrackedStream(DATA) as stream:
+        app = bottle.Bottle()
+
+        @app.get('/')
+        def download():
+            response = send_file(stream, 'image.png', size=len(DATA))
+            response.close()
+            response.close()
+            return 'OK'
+
+        TestApp(app).get('/', headers={'Range': 'bytes=1-4'}, status=200)
+        assert stream.reads == 0
+        assert stream.closed and stream.closes == 1
+
+
+@pytest.mark.parametrize('headers', [{}, {'Range': 'bytes=0-4'}])
+@pytest.mark.parametrize('fail_at', [1, 2])
+def test_send_file_read_error(headers, fail_at):
+    with TrackedStream(DATA, fail_at=fail_at) as stream:
+        with pytest.raises(OSError, match='read failed'):
+            TestApp(stream_app(stream)).get('/', headers=headers)
+        assert stream.closed and stream.closes == 1
+
+
+@pytest.mark.parametrize('method, headers, status', [
+    ('get', {}, 200),
+    ('get', {'Range': 'bytes=1-4'}, 206),
+    ('head', {}, 200),
+    ('get', {'If-Modified-Since': MODIFIED}, 304),
+    ('get', {'Range': 'bytes=6-'}, 416),
+])
+def test_send_file_without_close(method, headers, status):
+    class Reader:
+        def read(self, size):
+            return source.read(size)
+
+    with BytesIO(DATA) as source:
+        client = TestApp(stream_app(Reader()))
+        response = getattr(client, method)('/', headers=headers, status=status)
+        if status == 206:
+            assert response.body == DATA[1:5]
+        elif method == 'get' and status == 200:
+            assert response.body == DATA
+
+
+@pytest.mark.parametrize('method, size, expected', [
+    ('GET', 0, '0'),
+    ('HEAD', 0, '0'),
+    ('GET', None, None),
+    ('HEAD', None, None),
+    ('HEAD', len(DATA), str(len(DATA))),
+])
+def test_send_file_wsgi_content_length(method, size, expected):
+    data = b'' if size == 0 else DATA
+    with TrackedStream(data) as stream:
+        sent = bottle.HeaderDict()
+
+        def start_response(status, headers, exc_info=None):
+            assert status.startswith('200 ')
+            sent.update(headers)
+
+        environ = WSGIRequest.blank('/', method=method,
+                                    headers={'Range': 'bytes=0-1'}).environ
+        result = stream_app(stream, size)(environ, start_response)
+        try:
+            assert stream.reads == 0
+            assert sent.get('Content-Length') == expected
+            assert 'Content-Range' not in sent
+            assert b''.join(result) == (b'' if method == 'HEAD' else data)
+        finally:
+            if hasattr(result, 'close'):
+                result.close()
+        if method == 'HEAD':
+            assert stream.reads == 0
+        assert stream.closed and stream.closes == 1
+
+
+def test_iter_read_range_partial_close_leaves_stream_open():
+    with TrackedStream(DATA) as stream:
+        chunks = iter_read_range(stream, 1, 4)
+        assert next(chunks) == DATA[1:3]
+        chunks.close()
+        assert not stream.closed and stream.closes == 0

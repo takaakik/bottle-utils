@@ -8,7 +8,7 @@
 import os
 import time
 import functools
-from io import UnsupportedOperation as _UnsupportedOperation
+from io import BytesIO as _BytesIO, UnsupportedOperation as _UnsupportedOperation
 from math import floor as _floor
 
 from bottle import (HTTPResponse, HTTPError, parse_date, parse_range_header,
@@ -155,12 +155,47 @@ def _parse_http_date(value):
     return None
 
 
+def _close_stream(stream):
+    close = getattr(stream, 'close', None)
+    if close is not None:
+        close()
+
+
+class _RangeBody:
+    """Own the stream even if close() precedes the first iteration."""
+
+    def __init__(self, stream, start, length):
+        self.stream = stream
+        self.chunks = iter_read_range(stream, start, length)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        try:
+            return next(self.chunks)
+        except BaseException:
+            # Includes EOF and failures during Bottle's initial read.
+            self.close()
+            raise
+
+    def close(self):
+        if self.stream is not None:
+            stream, self.stream = self.stream, None
+            self.chunks.close()
+            _close_stream(stream)
+
+
 def send_file(content, filename, size=None, timestamp=None):
     """
     Convert file data into an HTTP response.
 
     This method is used when the file data does not exist on disk, such as when
     it is dynamically generated.
+
+    The response takes ownership of the stream. If it has a ``close()``
+    method, it is closed after streaming or immediately when the response
+    does not need the stream. Close the response if you discard it yourself.
 
     Because the file does not exist on disk, the basic metadata which is
     usually read from the file itself must be supplied as arguments. The
@@ -204,7 +239,7 @@ def send_file(content, filename, size=None, timestamp=None):
 
     # Set basic headers
     headers['Content-Type'] = ctype
-    if size:
+    if size is not None:
         headers['Content-Length'] = size
     headers['Last-Modified'] = format_ts(timestamp)
 
@@ -212,12 +247,14 @@ def send_file(content, filename, size=None, timestamp=None):
             and 'HTTP_IF_NONE_MATCH' not in request.environ):
         modsince = _parse_http_date(request.environ.get('HTTP_IF_MODIFIED_SINCE', ''))
         if modsince is not None and modsince >= _floor(timestamp):
+            _close_stream(content)
             headers['Date'] = format_ts()
             return HTTPResponse(status=304, **headers)
 
     if request.method == 'HEAD':
-        # Request is a HEAD, so remove any content body
-        content = ''
+        _close_stream(content)
+        # Bottle infers Content-Length: 0 from an empty string, even on HEAD.
+        content = _BytesIO() if size is None else ''
 
     if size:
         headers['Accept-Ranges'] = 'bytes'
@@ -229,13 +266,14 @@ def send_file(content, filename, size=None, timestamp=None):
         # Bottle expects lowercase bytes= and skips unsatisfiable ranges.
         first = next(parse_range_header('bytes=' + ranges[6:], size), None)
         if first is None:
+            _close_stream(content)
             error = HTTPError(416, "Request Range Not Satisfiable")
             error['Content-Range'] = 'bytes */%d' % size
             return error
         start, end = first
         headers['Content-Range'] = 'bytes %d-%d/%d' % (start, end - 1, size)
         headers['Content-Length'] = str(end - start)
-        content = iter_read_range(content, start, end - start)
+        content = _RangeBody(content, start, end - start)
         return HTTPResponse(content, status=206, **headers)
     return HTTPResponse(content, **headers)
 
