@@ -1,7 +1,14 @@
+import time
+from contextlib import ExitStack
+from email.utils import parsedate_to_datetime
+from io import BytesIO
+
 import bottle
+import pytest
 from webtest import TestApp
 
-from bottle_utils.http import no_cache
+from bottle_utils.http import (format_ts, get_mimetype, iter_read_range,
+                               no_cache, send_file)
 
 
 def test_no_cache():
@@ -16,3 +23,126 @@ def test_no_cache():
     response = TestApp(app).get('/', status=200)
     assert response.text == 'OK'
     assert response.headers['Cache-Control'] == 'private, no-cache'
+
+
+@pytest.mark.parametrize('filename, expected', [
+    ('index.html', 'text/html'),
+    ('photo.jpg', 'image/jpeg'),
+    ('report.pdf', 'application/pdf'),
+    ('data.json', 'application/json'),
+    ('file.unknown', 'text/plain'),
+    ('README', 'text/plain'),
+])
+def test_get_mimetype(filename, expected):
+    assert get_mimetype(filename) == expected
+
+
+@pytest.mark.parametrize('timestamp, expected', [
+    (0, 'Thu, 01 Jan 1970 00:00:00 GMT'),
+    (946684799, 'Fri, 31 Dec 1999 23:59:59 GMT'),
+])
+def test_format_ts_utc(timestamp, expected):
+    assert format_ts(timestamp) == expected
+
+
+def test_format_ts_current_time():
+    before = int(time.time())
+    for value in (format_ts(), format_ts(None)):
+        assert value.endswith(' GMT')
+        assert before <= parsedate_to_datetime(value).timestamp() <= int(time.time())
+
+
+DATA = b'\x00\xff\x80abc'
+MODIFIED = 'Sat, 01 Jan 2000 00:00:00 GMT'
+
+
+@pytest.fixture
+def file_client():
+    app = bottle.Bottle()
+    app.config['catchall'] = False
+    with ExitStack() as streams:
+        @app.get('/<filename>')
+        def download(filename):
+            data = b'hello' if filename == 'hello.txt' else DATA
+            size = None if filename == 'stream.png' else len(data)
+            stream = streams.enter_context(BytesIO(data))
+            return send_file(stream, filename, size=size, timestamp=946684800)
+
+        yield TestApp(app)
+
+
+@pytest.mark.parametrize('filename, body, content_type', [
+    ('image.png', DATA, 'image/png'),
+    ('hello.txt', b'hello', 'text/plain; charset=UTF-8'),
+])
+def test_send_file_get(file_client, filename, body, content_type):
+    response = file_client.get('/' + filename, status=200)
+    assert response.body == body
+    assert response.headers['Content-Type'] == content_type
+    assert response.headers['Content-Length'] == str(len(body))
+    assert response.headers['Last-Modified'] == MODIFIED
+    assert response.headers['Accept-Ranges'] == 'bytes'
+    assert 'Content-Disposition' not in response.headers
+
+
+def test_send_file_unknown_size_ignores_range(file_client):
+    # Capture WSGI headers before WebTest can infer the length from the body.
+    sent = bottle.HeaderDict()
+
+    def capture(environ, start_response):
+        def start(status, headers, exc_info=None):
+            sent.update(headers)
+            return start_response(status, headers, exc_info)
+        return file_client.app(environ, start)
+
+    response = TestApp(capture).get('/stream.png', headers={'Range': 'bytes=1-2'},
+                                    status=200)
+    assert response.body == DATA
+    assert 'Content-Length' not in sent
+    assert 'Content-Range' not in sent
+    assert 'Accept-Ranges' not in sent
+
+
+def test_send_file_head(file_client):
+    response = file_client.head('/image.png', status=200)
+    assert response.body == b''
+    assert response.headers['Content-Length'] == str(len(DATA))
+    assert response.headers['Content-Type'] == 'image/png'
+    assert response.headers['Last-Modified'] == MODIFIED
+
+
+@pytest.mark.parametrize('date, status, body', [
+    (MODIFIED, 304, b''),
+    ('Fri, 31 Dec 1999 23:59:59 GMT', 200, DATA),
+    ('not a date', 200, DATA),
+])
+def test_send_file_if_modified_since(file_client, date, status, body):
+    response = file_client.get('/image.png', headers={'If-Modified-Since': date},
+                               status=status)
+    assert response.body == body
+
+
+@pytest.mark.parametrize('offset, length, expected', [
+    (0, 6, [b'ab', b'cd', b'ef']),
+    (2, 3, [b'cd', b'e']),
+    (5, 1, [b'f']),
+    (6, 1, []),
+    (7, 1, []),
+    (2, 0, []),
+    (3, 9, [b'de', b'f']),
+])
+def test_iter_read_range(offset, length, expected):
+    with BytesIO(b'abcdef') as stream:
+        stream.seek(1)
+        assert list(iter_read_range(stream, offset, length, chunksize=2)) == expected
+        assert not stream.closed
+
+
+def test_iter_read_range_short_reads():
+    class ShortReader(BytesIO):
+        def read(self, size=-1):
+            return super().read(1 if size < 0 else min(size, 1))
+
+    with ShortReader(b'abcdef') as stream:
+        assert list(iter_read_range(stream, 2, 3)) == [b'c', b'd', b'e']
+        assert stream.read() == b'f'
