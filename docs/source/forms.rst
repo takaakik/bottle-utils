@@ -30,6 +30,17 @@ Fields
 Forms
 -----
 
+To correct an input, call ``field.bind_value(new_value)`` and then
+``form.is_valid()``. Binding clears that field's error immediately. The next
+form validation clears all errors and rebuilds ``processed_data`` in place.
+Copy the dictionary first if you need to keep a previous result.
+
+Each pass starts with the raw ``field.value``. The field's ``processed_value``
+holds the intermediate results of preprocessing, parsing and postprocessing.
+After validation, ``processed_data`` contains the successful fields from that
+pass, even if the form is invalid. Check the return value of
+``form.is_valid()`` before accepting the form as a whole.
+
 .. automodule:: bottle_utils.form.forms
    :members:
 

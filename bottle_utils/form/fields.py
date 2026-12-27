@@ -140,20 +140,19 @@ class Field(Ordered, ErrorMixin):
 
     def bind_value(self, value):
         """
-        Binds a value. This method also sets the :py:attr:`~is_value_bound`
-        property to ``True``.
+        Bind raw input to ``value`` and ``processed_value``, clear the previous
+        field error and set ``is_value_bound`` to ``True``.
         """
+        self._error = None
         self.value = value
         self.processed_value = value
         self.is_value_bound = True
 
     def is_valid(self):
         """
-        Validate form field and return ``True`` is data is valid. If there is
-        an error during Validation, the error object is stored in the
-        :py:attr:`~_error` property. Before validation, the raw value is
-        processed using the :py:meth:`~parse` method, and stored in
-        :py:attr:`~processed_value` attribute.
+        Clear the previous error and return ``True`` if validation succeeds.
+        Parse and validate ``processed_value``, which may already contain the
+        result of a form preprocessor. The raw ``value`` remains unchanged.
 
         When parsing fails with ``ValueError`` exception, a 'generic' error is
         stored. The default message for this error is stored in the
@@ -161,6 +160,7 @@ class Field(Ordered, ErrorMixin):
         a ``'generic'`` message as part of the ``messages`` constructor
         argument.
         """
+        self._error = None
         try:
             self.processed_value = self.parse(self.processed_value)
         except ValueError as exc:

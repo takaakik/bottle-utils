@@ -281,8 +281,12 @@ class TestForm(object):
         mocked_field = mock.Mock()
         mocked_field.value = 3
         error = mod.ValidationError('has error', {'value': 3})
-        mocked_field._error = error
-        mocked_field.is_valid.return_value = False
+
+        def fail_validation():
+            mocked_field._error = error
+            return False
+
+        mocked_field.is_valid.side_effect = fail_validation
         form = form_cls({'field1': 3})
         fields_dict = {'field1': mocked_field}
         with mock.patch.object(mod.Form, 'fields', fields_dict):
@@ -521,3 +525,144 @@ def test_checkbox_binding(expected, submitted, result):
     assert field.checked is result
     assert field.is_valid()
     assert field.processed_value is result
+
+
+def test_field_revalidation_without_rebinding():
+    limit = mod.InRangeValidator(max_value=2)
+    field = mod.IntegerField(name='count', validators=[limit])
+    field.bind_value('3')
+    assert not field.is_valid()
+    assert field.error == '3 is too large'
+    limit.max_value = 3
+    assert field.is_valid()
+    assert field.error == ''
+    assert field.processed_value == 3
+
+
+@pytest.mark.parametrize('value', [None, '', 0, False])
+def test_rebind_falsy_value(value):
+    class InputForm(mod.Form):
+        item = mod.FileField(validators=[mod.Required()])
+
+    form = InputForm({'item': 'old'})
+    assert form.is_valid()
+    assert form.processed_data == {'item': 'old'}
+    form.item.bind_value(value)
+    assert form.item.value is value
+    assert form.item.processed_value is value
+    assert not form.is_valid()
+    assert form.processed_data == {}
+    assert form.item.error == 'This field is required'
+    form.item.bind_value('new')
+    assert form.item.error == ''
+    assert form.is_valid()
+    assert form.processed_data == {'item': 'new'}
+
+
+def test_rebind_clears_field_error_immediately():
+    field = mod.IntegerField(name='count')
+    field.bind_value('bad')
+    assert not field.is_valid()
+    assert str(field.error) == 'Invalid value for this field'
+    field.bind_value('4')
+    assert str(field.error) == ''
+    assert field.is_valid()
+    assert field.processed_value == 4
+
+
+@pytest.mark.parametrize('bad, message', [
+    ('pre', 'Preprocessing failed'),
+    ('bad', 'Invalid value for this field'),
+    ('0', '0 is too small'),
+    ('2', 'Postprocessing failed'),
+])
+def test_revalidate_field_stages(bad, message):
+    class OrderForm(mod.Form):
+        count = mod.IntegerField(validators=[mod.InRangeValidator(1)],
+                                 messages={'pre': 'Preprocessing failed',
+                                           'post': 'Postprocessing failed'})
+        name = mod.StringField()
+
+        def preprocess_count(self, value):
+            if value == 'pre':
+                raise mod.ValidationError('pre')
+            return value
+
+        def postprocess_count(self, value):
+            if value == 2:
+                raise mod.ValidationError('post')
+            return value
+
+    form = OrderForm({'count': bad, 'name': 'a'})
+    for name in ('a', 'b'):
+        form.name.bind_value(name)
+        form.count.bind_value(bad)
+        assert not form.is_valid()
+        assert str(form.count.error) == message
+        assert form.processed_data == {'name': name}
+        form.count.bind_value('3')
+        assert form.is_valid()
+        assert form.count.error == ''
+        assert form.processed_data == {'count': 3, 'name': name}
+
+
+def test_revalidate_form_error_and_instance_isolation():
+    class Pair(mod.Form):
+        left = mod.IntegerField()
+        right = mod.IntegerField()
+        messages = {'equal': 'Choose different numbers'}
+
+        def validate(self):
+            if self.processed_data['left'] == self.processed_data['right']:
+                raise mod.ValidationError('equal')
+
+    first = Pair({'left': '1', 'right': '1'})
+    second = Pair({'left': '2', 'right': '3'})
+    assert not first.is_valid()
+    assert first.error == 'Choose different numbers'
+    assert first.processed_data == {'left': 1, 'right': 1}
+    assert second.is_valid()
+    first.right.bind_value('bad')
+    assert not first.is_valid()
+    assert first.error == ''
+    assert first.processed_data == {'left': 1}
+    first.right.bind_value('4')
+    assert first.is_valid()
+    assert first.error == first.right.error == ''
+    assert first.processed_data == {'left': 1, 'right': 4}
+    assert second.processed_data == {'left': 2, 'right': 3}
+    assert second.error == second.right.error == ''
+
+
+def test_repeat_validation_from_raw_input():
+    events = []
+
+    class CountForm(mod.Form):
+        count = mod.IntegerField(validators=[mod.InRangeValidator(4, 4)])
+
+        def preprocess_count(self, value):
+            events.append(('pre', value, self.other.error))
+            return str(int(value) + 1)
+
+        def postprocess_count(self, value):
+            events.append(('post', value))
+            return value * 2
+
+        other = mod.StringField(validators=[mod.Required()])
+
+        def validate(self):
+            events.append(('form', self.processed_data.copy()))
+
+    form = CountForm({'count': '3', 'other': ''})
+    assert not form.is_valid()
+    assert form.other.error == 'This field is required'
+    assert form.processed_data == {'count': 8}
+    form.other.value = 'ok'
+    expected = {'count': 8, 'other': 'ok'}
+    for _ in range(2):
+        events.clear()
+        assert form.is_valid()
+        assert events == [('pre', '3', ''), ('post', 4), ('form', expected)]
+        assert form.count.value == '3'
+        assert form.count.processed_value == 8
+        assert form.processed_data == expected

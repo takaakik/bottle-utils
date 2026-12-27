@@ -119,17 +119,22 @@ class Form(ErrorMixin):
 
     def is_valid(self):
         """
-        Perform full form validation over the initialized form. The method
-        has the following side-effects:
+        Clear previous form and field errors and rebuild ``processed_data``
+        from the raw field values. Return ``True`` if validation succeeds.
 
-        - in case errors are found, the form's `errors` container is going to
-          be populated accordingly.
-        - validated and processed values are going to be put into the
-          `processed_data` dictionary.
-
-        Return value is a boolean, and is ``True`` is form data is valid.
+        Each field that passes preprocessing, validation and postprocessing
+        contributes its result even if another field or the form fails.
+        Form-level validation runs only when all fields succeed.
         """
-        for field_name, field in self.fields.items():
+        self._has_error = False
+        self._error = None
+        self.processed_data.clear()
+        fields = self.fields
+        for field in fields.values():
+            field._error = None
+            field.processed_value = field.value
+
+        for field_name, field in fields.items():
             # run pre-processor on value, if defined
             try:
                 field.processed_value = self._run_processor(

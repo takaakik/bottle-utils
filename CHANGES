@@ -1,4 +1,7 @@
 Unreleased
+  - Clear stale errors when rebinding or revalidating fields. Revalidating
+    a form now rebuilds processed_data from the current inputs and removes
+    previous form and field errors.
   - Fix BooleanField for HTML checkboxes without a value attribute. The
     expected value defaults to 'on', missing input is false, and Python
     booleans take precedence over equality with the configured value.
