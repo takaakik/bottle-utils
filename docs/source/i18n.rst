@@ -1,132 +1,150 @@
 Translation support (``bottle_utils.i18n``)
 ===========================================
 
-How it works
-------------
+A small application
+-------------------
 
-This module provides plugins and functions for translation and language
-selection. 
+Save this example as ``sample.py`` and run ``python sample.py`` from the
+directory containing your optional ``locales`` directory. Open
+``http://127.0.0.1:8080/``. With no locale cookie, Bottle redirects to
+``/en/``. Visit ``/ja/`` to change the preference, then try ``/`` again.
 
-Language selection is based on URLs. Each path in the app is augmented with
-locale prefix. Therefore, ``/foo/bar/baz`` becomes ``/LOCALE/foo/bar/baz``
-where ``LOCALE`` is any of the locales chosen as translation targets. When one
-of the supported locales is found in the incoming request's path, then that
-locale is activated.
+.. code-block:: python
 
-Translation is performed by calling several of the translation functions
-provied by this module. These are simple ``gettext()`` and ``ngettext()``
-wrappers that are lazily evaluated with the help of
-:py:class:`~bottle_utils.lazy.Lazy` class.
+    from bottle import Bottle, request, run
+    from bottle_utils.i18n import I18NPlugin, lazy_gettext as _
 
-This module does not deal with message extraction or compilation. For this, you
-can use the standard `GNU Gettext <http://www.gnu.org/software/gettext/>`_ 
-utilities.
+    LANGS = [('en', 'English'), ('ja', '日本語')]
+    DEFAULT_LOCALE = 'en'
+    app = Bottle()
 
-Setting up the app for translation
-----------------------------------
+    @app.get('/')
+    def home():
+        return dict(locale=request.locale, greeting=str(_('Hello')))
 
-To activate translations and language selection, you will need to configure the
-plugin and middleware. 
+    @app.get('/item/<name>', name='item')
+    def item(name):
+        return dict(locale=request.locale, name=name, query=request.query_string)
 
-.. note::
+    @app.get('/health', no_i18n=True)
+    def health():
+        return 'OK'
 
-   The bottle plugin class, :py:class:`~bottle_utils.i18n.I18NPlugin`, double
-   as WSGI middleware.
+    wsgi_app = I18NPlugin(
+        app, langs=LANGS, default_locale=DEFAULT_LOCALE,
+        locale_dir='./locales', domain='messages',
+    )
 
-First prepare a list of languages you want to support::
+    if __name__ == '__main__':
+        run(app=wsgi_app, host='127.0.0.1', port=8080)
 
-    LANGS = [
-        ('de_DE', 'Deutsch'),
-        ('en_US', 'English'),
-        ('fr_FR', 'français'),
-        ('es_ES', 'español'),
-        ('zh_CN', '中文')
-    ]
+Serve ``wsgi_app`` (for example, ``sample:wsgi_app`` with a WSGI server).
+Running the inner ``app`` alone bypasses locale matching.
 
-Also decide which locale you would like to use as default. ::
+Catalogs and templates
+----------------------
 
-    DEFAULT_LOCAL = 'en_US'
+Each entry in ``langs`` pairs a locale identifier with its display name.
+Choose a ``default_locale`` from that list. The plugin loads compiled
+catalogs at startup. For Japanese, the example looks for
+``./locales/ja/LC_MESSAGES/messages.mo``. Changing ``domain`` changes the
+filename stem. Use GNU gettext tools to extract and compile messages
+separately.
 
-Finally you need to decide where you want to keep the locale directory where
-translations are looked up. ::
+The example works without catalogs. Expect an
+:class:`~bottle_utils.i18n.I18NWarning` for each missing catalog.
+The fallback uses the module-level gettext functions, which normally
+return the source text if no translation is available. Switching locales
+alone does not translate ``Hello``.
 
-    LOCALES_DIR = './locales'
+Use ``lazy_gettext`` as ``_`` and ``lazy_ngettext`` for plurals. Evaluate
+the result while the intended request is active, as in ``home()``.
+Convert it to text before passing it to a background worker.
 
-To install the plugin and middle, you can simply pass the
-:py:class:`~bottle_utils.i18n.I18NPlugin` class a bottle app object. ::
+Initialization updates Bottle's shared ``BaseTemplate.defaults`` with
+``_``, ``gettext``, ``ngettext``, ``pgettext``, ``npgettext``, ``languages``,
+``i18n_path`` and ``i18n_url``. Other applications in the same process
+can see these defaults. In SimpleTemplate, use escaped text output::
 
-    from bottle_utils.i18n import I18NPlugin
-    app = bottle.default_app()
-    wsgi_app = I18NPlugin(app, 
-                          languages=LANGS, 
-                          default_locale=DEFAULT_LOCALE,
-                          locale_dir=LOCALES_DIR)
+    <p>{{ _('Hello') }}</p>
 
-This installs both the Bottle plugin and the WSGI middleware, and returns a
-WSGI application object.
+Locale selection
+----------------
 
-If, for any reason, you do not want the i18n WSGI middleware to be the first in
-the stack, you can chain middleware as usual::
+The WSGI middleware matches the first segment of ``PATH_INFO`` against
+the configured identifiers, including short names like ``ja`` and longer
+names like ``en_US``. Matching ignores case and preserves the configured
+spelling. The middleware sets ``LOCALE`` and removes a matched segment
+before Bottle routes the request. It does not consult cookies.
 
-    from bottle_utils.i18n import I18NPlugin
-    app = bottle.default_app()
-    wsgi = SomeMiddleware(app)
-    wsgi = I18NPlugin(wsgi, *other_args)
-    wsgi.install_plugin(app)
-    wsgi = SomeOtherPlugin(wsgi)
+The Bottle plugin then acts on a matched route:
 
-The :py:meth:`~bottle_utils.i18n.I18NPlugin.install_plugin` method only works
-on the wsgi app returned from the plugin class. After wrapping with another
-plugin, it is no longer available so it must be called immediately.
+* A supported URL locale selects ``request.locale`` and ``request.gettext``.
+  The response sets a ``locale`` cookie with path ``/``, shared across mounts
+  on the same host.
+* Without a matching prefix, the plugin redirects to the locale from
+  the cookie, falling back to ``default_locale`` if the cookie is absent.
+  The preference is available as ``request.default_locale`` on localized routes.
+  An unknown prefix remains part of the route path and can lead to a 404.
+* On a ``no_i18n=True`` route such as ``/health``, prefix stripping still
+  occurs. The plugin uses the cookie or default locale, supplies
+  ``gettext.NullTranslations`` and skips the redirect and cookie update.
 
-
-Translating in Python code
---------------------------
-
-To translate in Python code, use the
-:py:func:`~bottle_utils.i18n.lazy_gettext`,
-:py:func:`~bottle_utils.i18n.lazy_ngettext`, and similar translation functions.
-
-``lazy_gettext()`` is usually imported as ``_``, which is a common convention
-(alias) for ``gettext()``. Other methods are aliased without the ``lazy_``
-prefix. ::
-
-    from bottle_utils.i18n import lazy_ngettext as ngettext, lazy_gettext as _
-
-    def handler():
-        return _('This is a translatable string')
-
-This is a convention that allows the gettext utilities to successfully extract
-the translation strings.
+:meth:`~bottle_utils.i18n.I18NPlugin.set_locale` changes ``request.locale``
+and writes the preference cookie. The current translation API stays
+in place. On the next request a supported URL prefix still takes priority.
 
 .. warning::
-    The translation functions provided by this module **do not work outside of
-    request context**. If you call them in a separate thread or a subprocess,
-    you will get an exception. If your design allows for it, convert the
-    lazy instances to strings before passing them to code running outside the
-    request context.
 
-Translating in templates
-------------------------
+   Neither the preference cookie nor ``set_locale()`` validates membership
+   in ``langs``. An unsupported value can produce a redirect to an
+   unrecognized path. Validate application-supplied choices and clear stale
+   cookies when removing a locale.
 
-Translating in templates is highly dependent on your template engine. Some
-engines like Jinja2 may provide their own i18n mechanisms. In engines like
-SimpleTemplate and Mako, the process is pretty straightfoward. The translation
-methods are available in the templates using the naming convention discussed in
-the `Translating in Python code`_ section. ::
+Mounts and URLs
+---------------
 
-    <p>{{ _('Current time') }}: {{ time }}</p>
+``SCRIPT_NAME`` identifies the mount already consumed by the WSGI server
+or dispatcher. ``PATH_INFO`` is the path still to be routed. The middleware
+remembers the mount at entry. For a first visit to ``/sub/item/book?x=1``:
+
+* With the middleware **inside** the mount, it sees ``SCRIPT_NAME=/sub``
+  and ``PATH_INFO=/item/book``. The redirect goes to ``/sub/en/item/book?x=1``.
+  An empty path at ``/sub`` is recorded as ``/`` and redirects to ``/sub/en/``.
+* With the middleware **outside** the dispatcher, it sees the entire
+  path and redirects to ``/en/sub/item/book?x=1``. To wrap a dispatcher,
+  pass it as ``app`` with ``noplugin=True``, then call
+  :meth:`~bottle_utils.i18n.I18NPlugin.install_plugin` with the inner
+  Bottle app. Serve the outer wrapper. Do not install the plugin twice.
+
+Automatic redirects recover the original bytes from the Latin-1 WSGI
+strings and percent-encode the mount and path, preserving slashes.
+A literal question mark or hash in the decoded path remains path data.
+The raw query is appended separately, preserving repeated keys and empty
+values. The middleware cannot recover distinctions already lost during
+WSGI decoding, such as an encoded slash converted to a path separator.
+
+``request.original_path`` contains the incoming WSGI path before locale
+removal (excluding the mount already consumed at entry), followed by
+the original query if present. Do not use it directly as a redirect URL.
+
+For an explicit path, ``str(i18n_path('/item/book', locale='ja'))``
+inside the example mount gives ``/sub/ja/item/book``. Import the helper
+from ``bottle_utils.i18n`` in Python. Include a leading slash, omit the
+locale and supply any necessary percent escapes yourself. A complete
+mount prefix is accepted once. For example, ``/submarine`` does not
+start with the mount segment ``/sub``. With no explicit path the helper
+uses the current full path and query.
 
 .. note::
-    In template engines that use Python in templates (SimpleTemplate, Mako,
-    etc), the similarity between Python syntax and template syntax (the Python
-    portion of the template anyway) allows us to extract messages from the
-    templates the same way we do from Python code simply by asking the
-    ``xgettext`` tool to treat the template files as Python source code.
+
+   ``i18n_url()`` builds a named route and returns a nested lazy result.
+   Direct string conversion can raise ``TypeError``. Use ``i18n_path()``
+   with an explicit path when you need a string.
 
 Module contents
 ---------------
 
 .. automodule:: bottle_utils.i18n
    :members:
-
+   :special-members: __call__

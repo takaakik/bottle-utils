@@ -46,91 +46,52 @@ def dummy_ngettext(singular, plural, n):
 
 
 def dummy_pgettext(context, message):
-    """
-    Mimic ``pgettext()`` function. This is a passthrough function with the same
-    signature as ``pgettext()``. It can be used to simulate translation for
-    applications that are untranslated, without the overhead of calling the
-    real ``pgettext()`.
-    """
+    """Return the original message, ignoring its translation context."""
     return dummy_gettext(message)
 
 
 def dummy_npgettext(context, singular, plural, n):
-    """
-    Mimic ``npgettext()`` function. This is a passthrough function with teh
-    same signature as ``npgettext()``. It can be used to simulate translation
-    for applications that are untranslated, without the overhead of calling the
-    real ``npgettext()`` function.
-    """
+    """Ignore context and return the singular for one or the plural otherwise."""
     return dummy_ngettext(singular, plural, n)
 
 
 @lazy
 def lazy_gettext(message):
-    """
-    Lazily evaluated version of ``gettext()``.
+    """Return a lazy translation of ``message`` using the current request.
 
-    This function uses the appropriate Gettext API object based on the value of
-    ``bottle.request.gettext`` set by the plugin. It will fail with
-    ``AttributeError`` exception if the plugin is not installed.
-    """
+    Evaluation raises ``AttributeError`` if the request has no translation API."""
     gettext = request.gettext.gettext
     return to_unicode(gettext(message))
 
 
 @lazy
 def lazy_ngettext(singular, plural, n):
-    """
-    Lazily evaluated version of ``ngettext()``.
+    """Return a lazy translation using the catalog's plural rules for ``n``.
 
-    This function uses the appropriate Gettext API object based on the value of
-    ``bottle.request.gettext`` set by the plugin. It will fail with
-    ``AttributeError`` exception if the plugin is not installed.
-    """
+    Evaluation requires ``request.gettext``, as for :func:`lazy_gettext`."""
     ngettext = request.gettext.ngettext
     return to_unicode(ngettext(singular, plural, n))
 
 
 def lazy_pgettext(context, message):
-    """
-    :py:func:`~lazy_gettext` wrapper with message context.
-
-    This function is a wrapper around :py:func:`~lazy_gettext` that provides
-    message context. It is useful in situations where short messages (usually
-    one word) are used in several different contexts for which separate
-    translations may be needed in different languages.
-
-    The function itself is not lazily evaluated, but its return value comes
-    from ``lazy_gettext()`` call, and it is effectively lazy as a result.
-    """
+    """Prefix the message with its context and return a :func:`lazy_gettext`
+    proxy. An untranslated result can still contain the context separator."""
     message = '%s%s%s' % (context, CONTEXT_SEPARATOR, message)
     return lazy_gettext(message)
 
 
 def lazy_npgettext(context, singular, plural, n):
-    """
-    :py:func:`bottle_utils.i18n.lazy_ngettext` wrapper with message context.
-
-    This function is a wrapper around
-    :py:func:`bottle_utils.i18n.lazy_ngettext`
-    that provides message context. It is useful in situations where messages
-    are used in several different contexts for which separate translations may
-    be required for different languages.
-
-    The function itself is not lazy, but it returns the return value of
-    ``lazy_ngettext()``, and it is effectively lazy. Hence the name.
-    """
+    """Prefix both forms with their context and return a :func:`lazy_ngettext`
+    proxy. An untranslated result can still contain the context separator."""
     singular = '%s%s%s' % (context, CONTEXT_SEPARATOR, singular)
     plural = '%s%s%s' % (context, CONTEXT_SEPARATOR, plural)
     return lazy_ngettext(singular, plural, n)
 
 
 def full_path():
-    """
-    Calculate full path including query string for current request. This is a
-    helper function used by :py:func:`~i18n_path`. It uses the current request
-    context to obtain information about the path.
-    """
+    """Return Bottle's current full path including the mount and any query.
+
+    The middleware has already removed a matched locale from the path."""
     path = request.fullpath
     qs = request.query_string
     if qs:
@@ -140,19 +101,13 @@ def full_path():
 
 @lazy
 def i18n_path(path=None, locale=None):
-    """
-    Return current request path or specified path for given or current locale.
-    This function can be used to obtain paths for different locales.
+    """Return a lazy localized path using the given locale or the request locale.
 
-    If no ``path`` argument is passed, the :py:func:`~full_path` is called to
-    obtain the full path for current request.
-
-    If ``locale`` argument is omitted, current locale is used.
-
-    When the middleware runs inside a WSGI mount, the locale follows the
-    mount point. Explicit paths may include the mount prefix or start at
-    the application root. Only complete path segments match the prefix.
-    """
+    An omitted or empty path uses :func:`full_path`. Supply explicit paths
+    with a leading slash and without a locale. An existing mount prefix
+    is recognized at a segment boundary. This helper does not quote the
+    path or parse the query. If the selected locale is empty,
+    the path is returned unchanged."""
     path = path or full_path()
     locale = locale or request.locale
     if not locale:
@@ -169,35 +124,25 @@ def i18n_path(path=None, locale=None):
 
 @lazy
 def i18n_url(route, **params):
-    """
-    Return a named route in localized form. This function is a light wrapper
-    around Bottle's ``get_url()`` function. It passes the result to
-    :py:func:`~i18n_path`.
+    """Build a lazy localized URL for a named route.
 
-    If ``locale`` keyword argument is passed, it will be used instead of the
-    currently selected locale.
-    """
+    The optional ``locale`` overrides the request locale. Other parameters
+    go to :func:`bottle_utils.html.quoted_url` as unquoted values.
+    The result wraps the lazy :func:`i18n_path` result, so coercion with
+    ``str()`` can raise ``TypeError``."""
     locale = params.pop('locale', request.locale)
     path = quoted_url(route, **params)
     return i18n_path(path, locale=locale)
 
 
 def i18n_view(tpl_base_name=None, **defaults):
-    """
-    Renders a template with locale name as suffix. Unlike the normal view
-    decorator, the template name should not have an extension. The locale names
-    are appended to the base template name using underscore ('_') as separator,
-    and lower-case locale identifier.
+    """Select a template by appending the lower-case locale to the base name.
 
-    Any additional keyword arguments are used as default template variables.
-
-    For example::
-
-        @i18n_view('foo')
-        def render_foo():
-            # Renders 'foo_en' for English locale, 'foo_fr' for French, etc.
-            return
-    """
+    For example, ``i18n_view('page')`` selects ``page_en_us`` for ``en_US``.
+    Omit the file extension. If the locale attribute is absent, the base
+    name is used. A returned dictionary or mutable mapping overrides
+    template defaults. Returning ``None`` renders with defaults alone.
+    Other return values pass through unchanged."""
     def decorator(func):
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
@@ -219,80 +164,29 @@ def i18n_view(tpl_base_name=None, **defaults):
 
 
 class I18NWarning(RuntimeWarning):
+    """Warn about a missing translation catalog or skipped plugin installation."""
     pass
 
 
 class I18NPlugin(object):
-    """
-    Bottle plugin and WSGI middleware for handling i18n routes.  This class is
-    a middleware. However, if the ``app`` argument is a ``Bottle`` object
-    (bottle app), it will also install itself as a plugin.  The plugin follows
-    the `version 2 API <http://bottlepy.org/docs/0.12/plugindev.html>`_ and
-    implements the :py:meth:`~apply` method which applies the plugin to all
-    routes. The plugin and middleware parts were merged into one class because
-    they depend on each other and can't really be used separately.
+    """Wrap a WSGI application and install a Bottle API v2 plugin.
 
-    Automatic locale redirects quote the WSGI path and preserve the raw
-    query string. ``request.original_path`` still contains the original WSGI
-    path with the query appended, not a URL suitable for redirection.
+    Pass a Bottle instance as ``app`` and serve the resulting wrapper.
+    The middleware records the locale and original path before routing.
+    The plugin wraps matched routes with :meth:`apply`.
 
-    During initialization, the class will set up references to locales,
-    directory paths, and build a mapping between locale names and appropriate
-    gettext translation APIs. The translation APIs are created using the
-    ``gettext.translation()`` call. This call tries to access matching .mo file
-    in the locale directory, and will emit a warning if such file is not found.
-    If a .mo file does not exist for a given locale, or it is not readable, the
-    API for that locale will be downgraded to generic `gettext API
-    <https://docs.python.org/3.4/library/gettext.html>`_.
+    Supply ``langs`` as a list of (locale, display name) pairs and choose
+    a supported ``default_locale``. Catalogs are loaded with
+    ``gettext.translation()`` from ``locale_dir/LANG/LC_MESSAGES/DOMAIN.mo``.
+    The default domain is ``messages``. On an OS error, initialization emits
+    :class:`I18NWarning` and uses the ``gettext`` module for that locale.
 
-    The class will also update the ``bottle.BaseTemplate.defaults`` dict with
-    translation-related methods so they are always available in templates (at
-    least those that are rendered using bottle's API. The following variables
-    become available in all templates:
+    Initialization updates ``BaseTemplate.defaults`` even with ``noplugin=True``.
+    That option skips automatic installation. Use :meth:`install_plugin`
+    on the underlying Bottle application when wrapping another middleware.
 
-    - ``_``: alias for :py:func:`~lazy_gettext`
-    - ``gettext``: alias for :py:func:`~lazy_gettext`
-    - ``ngettext``: alias for :py:func:`~lazy_ngettext`
-    - ``pgettext``: alias for :py:func:`~lazy_pgettext`
-    - ``npgettext``: alias for :py:func:`~lazy_pngettext`
-    - ``languages``: iterable containing available languages as ``(locale,
-      name)`` tuples
-
-    In addition, two functions for generating i18n-specific paths are added to
-    the default context:
-
-    - :py:func:`~i18n_path`
-    - :py:func:`~i18n_url`
-
-    The middleware itself derives the desired locale from the URL. It does not
-    read cookies or headers. It only looks for the ``/ll_cc/`` prefix where
-    ``ll`` is the two-ltter language ID, and ``cc`` is country code. If it
-    finds such a prefix, it will set the locale in the envionment dict
-    (``LOCALE`` key) and fix the path so it doesn't include the prefix. This
-    allows the bottle app to have routes matching any number of locales. If it
-    doesn't find the prefix, it will redirect to the default locale.
-
-    If there is no appropriate locale, and ``LOCALE`` key is therfore set to
-    ``None``, the plugin will automatically respond with a 302 redirect to a
-    location of the default locale.
-
-    The plugin reads the ``LOCALE`` key set by the middleware, and aliases the
-    API for that locale as ``request.gettext``. It also sets ``request.locale``
-    attribute to the selected locale. These attributes are used by the
-    :py:func:`~lazy_gettext`` and :py:func:`~lazy_ngettext`, as well as
-    :py:func:`~i18n_path` and :py:func:`~i18n_url` functions.
-
-    The plugin installation during initialization can be competely suppressed,
-    if you wish (e.g., you wish to apply the plugin yourself some other way).
-
-    The locale directory should be in a format which ``gettext.translations()``
-    understands. This is a path that contains a subtree matching this format::
-
-        locale_dir/LANG/LC_MESSAGES/DOMAIN.mo
-
-    The ``LANG`` should match any of the supported languages, and ``DOMAIN``
-    should match the specified domain.
-    """
+    See the `Bottle plugin API <https://bottlepy.org/docs/stable/plugindev.html>`_
+    and `Python gettext documentation <https://docs.python.org/3/library/gettext.html>`_."""
 
     # Bottle plugin name
     name = 'i18n'
@@ -359,6 +253,11 @@ class I18NPlugin(object):
 
     def __call__(self, e, h):
         # A downstream dispatcher may extend SCRIPT_NAME after locale matching.
+        """Handle a WSGI environment ``e`` and start-response callable ``h``.
+
+        Record the mount, ``LOCALE`` and ``ORIGINAL_PATH`` (using ``/`` for an
+        empty path). Strip a matched locale from ``PATH_INFO`` and return
+        the wrapped application's response iterable."""
         e[_MOUNT_KEY] = e.get('SCRIPT_NAME', '').rstrip('/')
         path = e['PATH_INFO']
         e['LOCALE'] = locale = self.match_locale(path)
@@ -368,10 +267,19 @@ class I18NPlugin(object):
         return self.app(e, h)
 
     def install_plugin(self, app=None):
+        """Register this instance with the specified Bottle application.
+
+        Without an argument, use the application passed to the constructor.
+        Call this once if automatic installation was disabled."""
         app = app or self.app
         app.install(self)
 
     def apply(self, callback, route):
+        """Return a route wrapper that sets the original path and translation API.
+
+        For localized routes, remember the URL locale in a cookie or redirect
+        to the preferred locale if the prefix is missing. With ``no_i18n=True``,
+        use null translations and skip automatic redirects and cookie writes."""
         try:
             ignored = route.config.get('no_i18n', False)
         except AttributeError:
@@ -415,17 +323,10 @@ class I18NPlugin(object):
         return wrapper
 
     def match_locale(self, path):
-        """
-        Match the locale based on prefix in request path. You can customize
-        this method for a different way of obtaining locale information.
+        """Return the configured spelling of the first matching locale or ``None``.
 
-        Returning ``None`` from this method causes the plugin to use the
-        default locale.
-
-        The return value of this method is stored in the environment dictionary
-        as ``LOCALE`` key. It is then used by the plugin part of this class to
-        provide translation methods to the rest of the app.
-        """
+        Compare the first path segment case-insensitively. Override this
+        method to customize how the middleware identifies a locale."""
         if not path:
             return None
         path_prefix = path.split('/')[1].lower()
@@ -436,13 +337,9 @@ class I18NPlugin(object):
 
     @staticmethod
     def strip_prefix(path, locale):
-        """
-        Strip the locale prefix from the path. This static method is used to
-        recalculate the request path that should be passed to Bottle. The
-        return value of this method replaces the ``PATH_INFO`` key in the
-        environment dictionary, and the original path is saved in
-        ``ORIGINAL_PATH`` key.
-        """
+        """Return the path after a matched leading slash and locale.
+
+        An exact match such as ``/en`` leaves an empty WSGI path."""
         return path[len(locale) + 1:]
 
     def set_locale(self, locale):
