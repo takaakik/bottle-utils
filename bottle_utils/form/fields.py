@@ -246,10 +246,10 @@ class TextAreaField(StringField):
 
 class DateField(StringField):
     """
-    Field for working with dates. This field overloads the base class'
-    constructor to add a :py:class:`~bottle_utils.validators.DateValidator`.
+    Validate dates with :py:class:`~bottle_utils.form.validators.DateValidator`
+    and keep the original string on success.
 
-    :Python type: str (unicode in Python 2.x)
+    :Python type: str
     :type: text
     """
 

@@ -19,6 +19,8 @@ import pytest
 import webtest
 
 import bottle_utils.form as mod
+from bottle_utils.csrf import csrf_protect, csrf_token
+from bottle_utils.html import form as form_tag
 from bottle_utils.i18n import I18NPlugin
 
 
@@ -202,6 +204,7 @@ class TestSelectFieldIntegration(object):
 
         field.bind_value('1')
         assert field.is_valid()
+        assert field.processed_value == '1'
 
         field.bind_value('3')
         assert not field.is_valid()
@@ -348,7 +351,7 @@ class TestForm(object):
         form = form_cls({})
         form.field1.messages = {'foo': 'bar'}
         form.field2.messages = {'bar': 'baz'}
-        assert form.field_messages == {
+        assert form.field_errors == form.field_messages == {
             'field1': {'foo': 'bar'},
             'field2': {'bar': 'baz'},
         }
@@ -666,6 +669,7 @@ def test_repeat_validation_from_raw_input(untranslated_request):
             events.append(('form', self.processed_data.copy()))
 
     form = CountForm({'count': '3', 'other': ''})
+    results = form.processed_data
     assert not form.is_valid()
     assert form.other.error == 'This field is required'
     assert form.processed_data == {'count': 8}
@@ -677,6 +681,7 @@ def test_repeat_validation_from_raw_input(untranslated_request):
         assert events == [('pre', '3', ''), ('post', 4), ('form', expected)]
         assert form.count.value == '3'
         assert form.count.processed_value == 8
+        assert form.processed_data is results
         assert form.processed_data == expected
 
 
@@ -772,3 +777,120 @@ def test_invalid_numeric_input_post(field, value, expected):
 
     result = webtest.TestApp(app).post('/', {'item': value}, status=200)
     assert result.json == {'valid': False, 'error': expected, 'data': {}}
+
+
+@pytest.mark.parametrize('text, valid', [
+    ('日本', True), ('한국', True), ('😀🚀', True), ('e\u0301', True),
+    ('😀', False), ('日本語', False),
+])
+def test_decoded_form_text(text, valid):
+    class TextForm(mod.Form):
+        title = mod.StringField(validators=[mod.LengthValidator(2, 2)])
+
+    app = bottle.Bottle()
+
+    @app.post('/')
+    def submit():
+        assert bottle.request.content_type.startswith('application/x-www-form-urlencoded')
+        data = bottle.request.forms.decode()
+        form = TextForm(data)
+        return dict(valid=form.is_valid(), data=form.processed_data,
+                    values=data.getall('title'))
+
+    result = webtest.TestApp(app).post('/', [('title', 'first'), ('title', text)])
+    assert result.json == {'valid': valid, 'data': {'title': text} if valid else {},
+                           'values': ['first', text]}
+
+
+@pytest.mark.parametrize('filename, content', [
+    ('report.txt', b'abc\x00\xff'), ('empty.txt', b''), ('', b''), (None, None),
+])
+def test_multipart_form(filename, content):
+    class UploadForm(mod.Form):
+        title = mod.StringField(validators=[mod.LengthValidator(5, 5)])
+        attachment = mod.FileField(validators=[mod.Required()])
+
+    app = bottle.Bottle()
+
+    @app.post('/')
+    def submit():
+        req = bottle.request
+        assert req.content_type.startswith('multipart/form-data')
+        assert 'title' not in req.files
+        assert req.forms.decode()['title'] == '日本한국😀'
+        form = UploadForm(req.POST)
+        valid = form.is_valid()
+        assert form.processed_data['title'] == '日本한국😀'
+        if filename:
+            upload = form.processed_data['attachment']
+            assert upload is req.files['attachment']
+            assert 'attachment' not in req.forms
+            assert upload.raw_filename == upload.filename == filename
+            assert upload.file.read() == content
+        else:
+            assert 'attachment' not in req.files
+            assert req.forms.get('attachment') == filename
+            assert form.attachment.value == filename
+            assert form.attachment.error == 'This field is required'
+        return dict(valid=valid)
+
+    files = [('attachment', filename, content)] if filename is not None else None
+    result = webtest.TestApp(app).post('/', {'title': '日本한국😀'},
+                                        content_type='multipart/form-data',
+                                        upload_files=files)
+    assert result.json == {'valid': bool(filename)}
+
+
+@pytest.mark.parametrize('field', [mod.IntegerField, mod.FloatField])
+def test_optional_number_missing_and_blank(field):
+    class NumberForm(mod.Form):
+        amount = field()
+
+    missing = NumberForm({})
+    assert missing.is_valid()
+    assert missing.processed_data == {'amount': None}
+    blank = NumberForm({'amount': ''})
+    assert not blank.is_valid()
+    assert blank.processed_data == {}
+
+
+def test_required_after_parsing():
+    class InputForm(mod.Form):
+        text = mod.StringField(validators=[mod.Required()])
+        number = mod.IntegerField(validators=[mod.Required()])
+        flag = mod.BooleanField(validators=[mod.Required()])
+
+    form = InputForm({'text': '0', 'number': '0', 'flag': False})
+    assert not form.is_valid()
+    assert form.processed_data == {'text': '0'}
+
+
+def test_csrf_form_submission():
+    class InputForm(mod.Form):
+        name = mod.StringField(validators=[mod.Required()])
+
+    app = bottle.Bottle()
+    app.config['csrf.secret'] = 'test-only'
+    submissions = []
+
+    @app.get('/')
+    @csrf_token
+    def page():
+        return form_tag(method='POST', action='/', csrf=True) + '<input name="name"></form>'
+
+    @app.post('/')
+    @csrf_protect
+    def submit():
+        form = InputForm(bottle.request.forms.decode())
+        submissions.append(form)
+        return dict(valid=form.is_valid(), data=form.processed_data)
+
+    client = webtest.TestApp(app)
+    page_form = client.get('/').form
+    assert page_form['_csrf_token'].value
+    page_form['name'] = '日本'
+    assert page_form.submit().json == {'valid': True, 'data': {'name': '日本'}}
+    page_form = client.get('/').form
+    page_form['_csrf_token'] = 'invalid'
+    page_form.submit(status=403)
+    assert len(submissions) == 1

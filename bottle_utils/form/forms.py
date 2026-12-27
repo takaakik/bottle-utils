@@ -7,26 +7,24 @@ from .exceptions import ValidationError
 
 class Form(ErrorMixin):
     """
-    Base form class to be subclassed. To define a new form subclass this
-    class::
+    Subclass ``Form`` with concrete fields and validator instances. Optional
+    processors use the field name prefixed with ``preprocess_`` or
+    ``postprocess_``::
+
+        from bottle_utils.form import Form, Required, StringField
 
         class NewForm(Form):
-            field1 = Field('Field 1')
-            field2 = Field('Field 2', [Required])
+            name = StringField('Name', validators=[Required()])
 
-    Forms support field pre- and post-procesors. These methods are named after
-    the field names by prepending ``preprocess_`` and ``postprocess_``
-    respectively. For example::
+            def preprocess_name(self, value):
+                return value.strip() if value is not None else ''
 
-        class NewForm(Form):
-            field1 = Field('Field 1')
-            field2 = Field('Field 2', [Required])
+            def postprocess_name(self, value):
+                return value.upper()
 
-            def preprocess_field1(self, value):
-                return value.replace('this', 'that')
-
-            def postprocess_field1(self, value):
-                return value + 'done'
+        form = NewForm({'name': ' Ada '})
+        assert form.is_valid()
+        assert form.processed_data == {'name': 'ADA'}
 
     Preprocessors can be defined for individual fields, and are ran before any
     validation happens over the field's data. Preprocessors are also allowed
@@ -76,11 +74,9 @@ class Form(ErrorMixin):
     @property
     def field_errors(self):
         """
-        Dictionary of all field error messages. This property maps the field
-        names to error message maps. Field names are mapped to fields' messages
-        property, which maps error type to actual message. This dictionary can
-        also be used to modify the messages because message mappings are not
-        copied.
+        Dictionary of message definitions for each field, including valid
+        fields. Use ``field.error`` for the current validation error.
+        The inner dictionaries are shared with each field's ``messages``.
         """
         messages = {}
         for field_name, field in self.fields.items():
