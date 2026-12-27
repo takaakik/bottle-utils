@@ -24,60 +24,43 @@ urlunquote = lambda value: to_unicode(unquote(value))
 
 class QueryDict(MultiDict):
     """
-    Represents a query string in ``bottle.MultiDict`` format.
+    A mutable ``bottle.MultiDict`` built from a raw query string.
 
-    This class differs from the base ``bottle.MultiDict`` class in two ways.
-    First, it is instantiated with raw query string, rather than a list of
-    two-tuples::
+    Pass text such as ``request.query_string`` without a leading question
+    mark. The default is an empty string. Fields are separated by ``&``.
+    Both ``flag`` and ``flag=`` supply an empty value. A plus sign means a
+    space, so encode a literal plus as ``%2B``.
+
+    Percent escapes are decoded as UTF-8. Each undecodable byte is mapped
+    to the corresponding Latin-1 character. Different spellings can thus
+    produce the same key. Ordinary lookup returns its last value and
+    ``getall(key)`` returns all its values in input order. ``allitems()``
+    yields pairs grouped by key in first-seen key order.
+
+    Serialization quotes text as UTF-8. It can change the original spelling
+    and interleaving of pairs. String conversion omits the question mark,
+    while addition to a string includes it::
 
         >>> q = QueryDict('a=1&b=2')
-
-    Pass the raw query string from ``request.query_string``. Percent-encoded
-    keys and values are decoded as UTF-8. Each undecodable byte is treated
-    as a Latin-1 character. Keys that decode to the same text share a list
-    of values in input order.
-
-    Second difference is the way string coercion is handled. ``QueryDict``
-    instances serialize non-ASCII text as percent-encoded UTF-8::
-
         >>> str(q)
         'a=1&b=2'
-
-    The coercion also happens when using the ``+`` operator to concatenate with
-    other strings::
-
         >>> 'foo' + q
         'foo?a=1&b=2'
 
-    Notice that the '?' character is inserted when using the ``+`` operator.
-
-    .. note::
-        When converting back to string, the order of parameters in the
-        resulting query string may differ from the original.
-
-    Furthermore, additional methods have been added to provide chaining
-    capability in conjunction with ``*_qparam()`` functions in this module.
-
-    For instance::
+    The three mutation methods return the same object for chaining::
 
         >>> q = QueryDict('a=1&b=2')
-        >>> q.del_qparam('a').set_qparam(b=3).add_qparam(d=2, k=12)
+        >>> q.del_qparam('a').set_qparam(b=3).add_qparam(d=2, k=12) is q
+        True
         >>> str(q)
         'b=3&d=2&k=12'
 
-    When used with functions like :py:func:`~add_qparam`, this provides a more
-    intuitive API::
+    The module helpers can start a chain from a string::
 
         >>> qs = 'a=1&b=2'
         >>> q = add_qparam(qs, c=2).set_qparam(a=2)
         >>> str(q)
         'a=2&b=2&c=2'
-
-    Since this class is a ``bottle.MultiDict`` subclass, you can expect it to
-    behave the same way as a regular ``MultiDict`` object. You can assign
-    values to keys, get values by key, get all items as a list of key-value
-    tuples, and so on. Please consult the Bottle documentation for more
-    information on how ``MultiDict`` objects work.
     """
 
     # Map only the bytes that surrogateescape could not decode as UTF-8.
@@ -98,10 +81,7 @@ class QueryDict(MultiDict):
 
     def add_qparam(self, **params):
         """
-        Add query parameter. Any keyword arguments passed to this function will
-        be converted to query parameters.
-
-        Returns the instance for further chaining.
+        Append each keyword value as text, retaining earlier values. Return self.
         """
         for param, value in params.items():
             self.append(param, to_unicode(value))
@@ -109,10 +89,7 @@ class QueryDict(MultiDict):
 
     def set_qparam(self, **params):
         """
-        Replace or add parameter. Any keyword arguments passed to this function
-        will be converted to query parameters.
-
-        Returns the instance for further chaining.
+        Replace all values for each keyword with one text value. Return self.
         """
         for param, value in params.items():
             self.replace(param, to_unicode(value))
@@ -120,10 +97,7 @@ class QueryDict(MultiDict):
 
     def del_qparam(self, *params):
         """
-        Remove a query parameter. Takes any number of parameter names to be
-        removed.
-
-        Returns the instance for further chaining.
+        Remove all values for the named keys, ignoring missing keys. Return self.
         """
         for param in params:
             try:
@@ -134,8 +108,8 @@ class QueryDict(MultiDict):
 
     def to_qs(self):
         """
-        Return the string representation of the query string with prepended
-        '?' character.
+        Return a new string starting with ``?``, even for an empty query.
+        No request or path is involved. The mapping is unchanged.
         """
         return '?' + str(self)
 
@@ -156,22 +130,9 @@ class QueryDict(MultiDict):
 def plur(word, n, plural=lambda n: n != 1,
          convert=lambda w, p: w + 's' if p else w):
     """
-    Pluralize word based on number of items. This function provides rudimentary
-    pluralization support. It is quite flexible, but not a replacement for
-    functions like ``ngettext``.
-
-    This function takes two optional arguments, ``plural()`` and ``convert()``,
-    which can be customized to change the way plural form is derived from the
-    original string. The default implementation is a naive version of English
-    language plural, which uses plural form if number is not 1, and derives the
-    plural form by simply adding 's' to the word. While this works in most
-    cases, it doesn't always work even for English.
-
-    The ``plural(n)`` function takes the value of the ``n`` argument and its
-    return value is fed into the ``convert()`` function. The latter takes the
-    source word as first argument, and return value of ``plural()`` call as
-    second argument, and returns a string representing the pluralized word.
-    Return value of the ``convert(w, p)`` call is returned from this function.
+    Return ``convert(word, plural(n))``. For a string and a numeric count,
+    the defaults append ``s`` unless the count equals one. Supply a custom
+    converter for irregular forms or use gettext for language-specific rules.
 
     Here are some simple examples::
 
@@ -197,26 +158,20 @@ def plur(word, n, plural=lambda n: n != 1,
         'books'
         >>> plur('box', 2, convert=pluralize)
         'boxes'
-
     """
     return convert(word, plural(n))
 
 
 def hsize(size, unit='B', step=1024, rounding=2, sep=' '):
     """
-    Given size in unit produce size with human-friendly units. This is a simple
-    formatting function that takes a value, a unit in which the value is
-    expressed, and the size of multiple (kilo, mega, giga, etc).
+    Format a finite nonnegative size as text using ``Decimal`` arithmetic.
 
-    This function rounds values to 2 decimal places and does not handle
-    fractions. It also uses metric prefixes (K, M, G, etc) and only goes up to
-    Peta (P, quadrillion) prefix. The number of decimal places can be
-    customized using the ``rounding`` argument.
-
-    The size multiple (``step`` parameter) is 1024 by default, suitable for
-    expressing values related to size of data on disk.
-
-    The ``sep`` argument represents a separator between values and units.
+    Pass a number or decimal string. Each division by ``step`` (use a value
+    greater than one) advances the prefix through K, M, G, T and P. Division
+    occurs only above the threshold, so 1024 displays as ``1024.00 B`` with
+    the defaults. Larger prefixes are unavailable and can raise ``IndexError``.
+    The result is rounded and formatted with ``rounding`` decimal places,
+    then ``sep`` and the prefixed unit.
 
     Example::
 
@@ -230,7 +185,6 @@ def hsize(size, unit='B', step=1024, rounding=2, sep=' '):
         '2.00 MB'
         >>> hsize(12, sep='')
         '12.00B'
-
     """
     size = Decimal(size)
     order = -1
@@ -246,21 +200,12 @@ def hsize(size, unit='B', step=1024, rounding=2, sep=' '):
 
 def trunc(s, chars):
     """
-    Trucante string at ``n`` characters. This function hard-trucates a string
-    at specified number of characters and appends an elipsis to the end.
-
-    The truncating does not take into account words or markup. Elipsis is not
-    appended if the string is shorter than the specified number of characters.
-    ::
+    Return the input string unchanged if it fits within ``chars`` characters.
+    Otherwise take the first ``chars`` characters and append three dots.
+    Use a nonnegative integer limit. Slicing ignores word and markup boundaries::
 
         >>> trunc('foobarbaz', 6)
         'foobar...'
-
-    .. note::
-
-       Keep in mind that the trucated string is always 3 characters longer than
-       ``n`` because of the appended elipsis.
-
     """
     if len(s) <= chars:
         return s
@@ -269,9 +214,8 @@ def trunc(s, chars):
 
 def yesno(val, yes='yes', no='no'):
     """
-    Return ``yes`` or ``no`` depending on value. This function takes the value
-    and returns either yes or no depending on whether the value evaluates to
-    ``True``.
+    Return ``yes`` for a truthy value and ``no`` otherwise. The defaults are
+    strings. Custom results are returned without conversion.
 
     Examples::
 
@@ -281,23 +225,18 @@ def yesno(val, yes='yes', no='no'):
         'no'
         >>> yesno(True, 'available', 'not available')
         'available'
-
     """
     return yes if val else no
 
 
 def strft(ts, fmt):
     """
-    Reformat string datestamp/timestamp. This function parses a string
-    representation of a date and/or time and reformats it using specified
-    format.
+    Parse date or time text with python-dateutil and return a string
+    formatted with ``datetime.strftime(fmt)``. For predictable results,
+    provide a complete date and use numeric format codes.
 
-    The format is standard strftime format used in Python's
-    ``datetime.datetime.strftime()`` call.
-
-    Actual parsing of the input is delegated to
-    `python-dateutil <https://pypi.python.org/pypi/python-dateutil>`_ library.
-
+    Invalid dates can raise ``ValueError``, out-of-range inputs can raise
+    ``OverflowError`` and unsupported input types can raise ``TypeError``.
     """
     return parse(ts).strftime(fmt)
 
@@ -307,30 +246,20 @@ def strft(ts, fmt):
 
 def attr(name, value=None):
     """
-    Render HTML attribute. This function is used as part of :py:func:`~tag`
-    function to render HTML attributes, but can be used on its own as well. It
-    converts the value into Unicode string and sanitizes it before returning
-    the markup.
-
-    Basic usage may look like this::
+    Render a trusted attribute name and an optional value::
 
         >>> attr('src', '/images?src=foo.png&w=12')
         'src="/images?src=foo.png&amp;w=12"'
 
-    All attribute values are double-quoted and any double quotes found inside
-    the value are escaped. User-supplied values can be used reasonably safely.
+    Values are converted to text and escaped for double quotes with
+    :func:`bottle_utils.common.attr_escape`. Pass the original value.
+    The name and any URL scheme are unchecked. With ``None`` the name
+    alone is emitted. An empty string still gets quotes::
 
-    If the value is ``None``, only the attribute name is rendered, otherwise a
-    normal 'attribute="value"' pair is returned::
-
-        >>> attr('src', None)
-        'src'
-        >>> attr('src', '')
-        'src=""'
-
-    Therefore, to suppress attribute values completely (i.e., not even have the
-    ``=""`` part, use ``None`` as the value.
-
+        >>> attr('disabled', None)
+        'disabled'
+        >>> attr('value', '')
+        'value=""'
     """
     if value is not None:
         value = to_unicode(value)
@@ -341,55 +270,35 @@ def attr(name, value=None):
 
 def tag(name, content='', nonclosing=False, **attrs):
     """
-    Wraps content in a HTML tag with optional attributes. This function
-    provides a Pythonic interface for writing HTML tags with a few bells and
-    whistles.
+    Return markup using a trusted tag name and trusted attribute names.
 
-    The basic usage looks like this::
+    Leading underscores are stripped from attribute names. Values are
+    converted to text before :func:`attr` escapes them, so ``None`` becomes
+    the string ``"None"``. Omit an attribute to leave it out. With
+    ``nonclosing=True`` only the opening tag is emitted.
+
+    Content is inserted verbatim. For ordinary text, escape it once with
+    :func:`bottle_utils.common.html_escape`. Only pass prebuilt markup
+    when its contents are trusted for this position::
 
         >>> tag('p', 'content', _class="note", _id="note1")
         '<p class="note" id="note1">content</p>'
 
-    Any attribute names with any number of leading underscores (e.g., '_class')
-    will have the underscores strpped away.
-
-    If content is an iterable, the tag will be generated once per each member.
+    A non-string iterable produces one element per item.
 
         >>> tag('span', ['a', 'b', 'c'])
         '<span>a</span><span>b</span><span>c</span>'
 
-    It does not sanitize the tag names, though, so it is possible to specify
-    invalid tag names::
+    Neither names nor URL schemes are validated::
 
-        >>> tag('not valid')
-        '<not valid></not valid>
+        >>> tag('p', html_escape('A & B'))
+        '<p>A &amp; B</p>'
 
-    .. warning::
-        Please ensure that ``name`` argument does not come from user-specified
-        data, or, if it does, that it is properly sanitized (best way is to use
-        a whitelist of allowed names).
-
-    Because attributes are specified using keyword arguments, which are then
-    treated as a dictionary, there is no guarantee of attribute order. If
-    attribute order is important, don't use this function.
-
-    This module contains a few partially applied aliases for this function.
-    These mostly have hard-wired first argument (tag name), and are all
-    uppercase:
-
-    - ``A`` - alias for ``<a>`` tag
-    - ``BUTTON`` - alias for ``<button>`` tag
-    - ``HIDDEN`` - alias for ``<input>`` tag with ``type="hidden"`` attribute
-    - ``INPUT`` - alias for ``<input>`` tag with ``nonclosing`` set to ``True``
-    - ``LI`` - alias for ``<li>`` tag
-    - ``OPTION`` - alias for ``<option>`` tag
-    - ``P`` - alias for ``<p>`` tag
-    - ``SELECT`` - alias for ``<select>`` tag
-    - ``SPAN`` - alias for ``<span>`` tag
-    - ``SUBMIT`` - alias for ``<button>`` tag with ``type="submit"`` attribute
-    - ``TEXTAREA`` - alias for ``<textarea>`` tag
-    - ``UL`` - alias for ``<ul>`` tag
-
+    ``SPAN``, ``UL``, ``LI``, ``P``, ``A``, ``BUTTON``, ``TEXTAREA``,
+    ``OPTION`` and ``SELECT`` supply the corresponding tag name.
+    ``INPUT`` emits an opening tag only. ``HIDDEN(n, v)`` builds
+    a hidden input and ``SUBMIT`` builds a submit button. All share the
+    same escaping rules.
     """
     open_tag = '<%s>' % name
     close_tag = '</%s>' % name
@@ -426,31 +335,20 @@ SELECT = functools.partial(tag, 'select')
 
 def vinput(name, values, **attrs):
     """
-    Render input with bound value. This function can be used to bind values to
-    form inputs. By default it will result in HTML markup for a generic input.
-    The generated input has a ``name`` attribute set to specified name, and
-    an ``id`` attribute that has the same value.
-    ::
+    Render an input with ``name`` as its default ID.
+
+    The value from ``values.get(name)`` is escaped as an attribute.
+    Missing or ``None`` input supplies no value. Pass plain text::
+
         >>> vinput('foo', {})
         '<input name="foo" id="foo">'
+        >>> vinput('foo', {'foo': 'A & B'})
+        '<input name="foo" value="A &amp; B" id="foo">'
 
-    If the supplied dictionary of field values contains a key that matches the
-    specified name (case-sensitive), the value of that key will be used as the
-    value of the input::
+    Additional attributes go to :func:`tag`. For example::
 
-        >>> vinput('foo', {'foo': 'bar'})
-        '<input name="foo" id="foo" value="bar">'
-
-    All values are properly sanitized before they are added to the markup.
-
-    Any additional keyword arguments that are passed to this function are
-    passed on the :py:func:`~tag` function. Since the generated input markup is
-    for generic text input, some of the other usual input types can be
-    specified using ``_type`` parameter::
-
-        >>> input('foo', {}, _type='email')
-        '<input name="foo" id="foo" type="email">'
-
+        >>> vinput('foo', {}, _type='email')
+        '<input name="foo" type="email" id="foo">'
     """
     attrs.setdefault('_id', name)
     value = values.get(name)
@@ -461,17 +359,14 @@ def vinput(name, values, **attrs):
 
 def varea(name, values, **attrs):
     """
-    Render textarea with bound value. Textareas use a somewhat different markup
-    to that of regular inputs, so a separate function is used for binding
-    values to this form control.::
+    Render a textarea with ``name`` as its default ID.
 
-        >>> varea('foo', {'foo': 'bar'})
-        '<textarea name="foo" id="foo">bar</textarea>'
+    Missing or ``None`` input leaves the textarea empty. Unlike :func:`vinput`,
+    the bound value is inserted as content without escaping. Escape external
+    text in a separate display mapping::
 
-    This function works the same way as :py:func:`~vinput` function, so please
-    look at it for more information. The primary difference is in the generated
-    markup.
-
+        >>> varea('foo', {'foo': html_escape('A < B')})
+        '<textarea name="foo" id="foo">A &lt; B</textarea>'
     """
     attrs.setdefault('_id', name)
     value = values.get(name)
@@ -482,46 +377,23 @@ def varea(name, values, **attrs):
 
 def vcheckbox(name, value, values, default=False, **attrs):
     """
-    Render checkbox with bound value. This function renders a checkbox which is
-    checked or unchecked depending on whether its own name-value combination
-    appears in the provided form values dictionary.
+    Render a checkbox with an escaped value attribute and no label.
 
-    Because there are many ways to think about checkboxes in general, this
-    particular function may or may not work for you. It treats checkboxes as a
-    list of alues which are all named the same.
+    Supply a mapping of names to strings or iterables of values. When
+    available, ``values.getall(name)`` supplies all submitted values.
+    The helper compares string representations and uses ``default`` when
+    the name is missing. An unchecked checkbox is normally absent on POST,
+    so reserve ``default=True`` for initial display. Let the helper set
+    ``checked`` rather than passing it as an extra attribute::
 
-    Let's say we have markup that looks like this::
-
-        <input type="checkbox" name="foo" value="1">
-        <input type="checkbox" name="foo" value="2">
-        <input type="checkbox" name="foo" value="3">
-
-    If user checks all of them, we consider it a list ``foo=['1', '2', '3']``.
-    If user checks only the first and last, we have ``foo=['1', '3']``. And so
-    on.
-
-    This function assumes that you are using  this pattern.
-
-    The ``values`` map can either map the checkbox name to a single value, or a
-    list of multiple values. In the former case, if the single value matches
-    the value of the checkbox, the checkbox is checked. In the latter case, if
-    value of the checkbox is found in the list of values, the checkbox is
-    checked.::
-
-        >>> vcheckbox('foo', 'bar', {'foo': 'bar'})
-        '<input type="checkbox" name="foo" id="foo" value="bar" checked>'
-        >>> vcheckbox('foo', 'bar', {'foo': ['foo', 'bar', 'baz']})
-        '<input type="checkbox" name="foo" id="foo" value="bar" checked>'
-        >>> vcheckbox('foo', 'bar', {'foo': ['foo', 'baz']})
-        '<input type="checkbox" name="foo" id="foo" value="bar">'
-
-    When the field values dictionary doesn't contain a key that matches the
-    checkbox name, the value of ``default`` keyword argument determines whether
-    the checkbox should be checked::
-
-        >>> vcheckbox('foo', 'bar', {}, default=True)
-        '<input type="checkbox" name="foo" id="foo" value="bar" checked>'
-
+        >>> ' checked' in vcheckbox('foo', 'bar', {'foo': 'bar'})
+        True
+        >>> ' checked' in vcheckbox('foo', 'bar', {'foo': ['foo', 'bar', 'baz']})
+        True
+        >>> ' checked' in vcheckbox('foo', 'bar', {'foo': ['foo', 'baz']})
+        False
+        >>> ' checked' in vcheckbox('foo', 'bar', {}, default=True)
+        True
     """
     attrs.setdefault('_id', name)
     if name in values:
@@ -544,37 +416,24 @@ def vcheckbox(name, value, values, default=False, **attrs):
 
 def vselect(name, choices, values, empty=None, **attrs):
     """
-    Render select list with bound value. This function renders the select list
-    with option elements with appropriate element selected based on field
-    values that are passed.
+    Render a select from ``(value, label)`` pairs.
 
-    The values and labels for option elemnets are specified using an iterable
-    of two-tuples::
+    Option values are escaped as attributes. Labels are inserted verbatim,
+    so escape external label text only. Selection compares each value with
+    ``values.get(name)`` as strings::
 
-        >>> vselect('foo', ((1, 'one'), (2, 'two'),), {})
-        '<select name="foo" id="foo"><option value="1">one</option><option...'
+        >>> vselect('foo', [(1, html_escape('A & B'))], {})
+        '<select name="foo" id="foo"><option value="1">A &amp; B</option></select>'
 
-    There is no mechanism for default value past what browsers support, so you
-    should generally assume that most browsers will render the select with
-    frist value preselected. Using an empty string or ``None`` as option value
-    will render an option element without value::
+    Use an explicit empty string for a placeholder that submits empty text.
+    A ``None`` key becomes the literal string ``"None"`` and can match missing
+    input. A truthy ``empty`` label prepends an option with that same literal
+    value, so it does not submit empty text::
 
-        >>> vselect('foo', ((None, '---'), (1, 'one'),), {})
-        '<select name="foo" id="foo"><option value>---</option><option val...'
-        >>> vselect('foo', (('', '---'), (1, 'one'),), {})
-        '<select name="foo" id="foo"><option value="">---</option><option ...'
-
-    When specifying values, keep in mind that only ``None`` is special, in that
-    it will crete a ``value`` attribute without any value. All other Python
-    types become strings in the HTML markup, and are submitted as such. You
-    will need to convert the values back to their appropriate Python type
-    manually.
-
-    If the choices iterable does not contain an element representing the empty
-    value (``None``), you can specify it using the ``empty`` parameter. The
-    argument for ``empty`` should be a label, and the matching value is
-    ``None``. The emtpy value is always inseted at the beginning of the list.
-
+        >>> ' selected' in vselect('foo', [(1, 'one')], {'foo': '1'})
+        True
+        >>> vselect('foo', [('', '---')], {})
+        '<select name="foo" id="foo"><option value="">---</option></select>'
     """
     attrs.setdefault('_id', name)
     value = values.get(name)
@@ -605,8 +464,14 @@ def form(method=None, action=None, csrf=False, multipart=False, **attrs):
     POST method in this case. Server-side support is required for this feature
     to work.
 
-    Any additional keyword arguments will be used as attributes for the form
-    tag.
+    With ``multipart=True`` the form uses ``multipart/form-data``. Use a
+    trusted action URL. Attribute escaping does not validate the target.
+    Extra keywords become attributes via :func:`tag`.
+
+    With ``csrf=True``, append the hidden input for the current token.
+    Prepare it with :func:`bottle_utils.csrf.csrf_token` and validate the
+    POST with :func:`bottle_utils.csrf.csrf_protect`. Supply the closing
+    form tag separately.
 
     """
     method = method and method.upper()
@@ -635,23 +500,15 @@ def form(method=None, action=None, csrf=False, multipart=False, **attrs):
 
 def link_other(label, url, path, wrapper=SPAN, **kwargs):
     """
-    Only wrap label in anchor if given target URL, ``url``, does not match the
-    ``path``. Given a label, this function will match the page URL against the
-    path to which the anchor should point, and generate the anchor element
-    markup as necessary. If the paths, match, ``wrapper`` will be used to
-    generate the markup around the label.
+    Render an anchor unless ``url`` equals ``path``. On equality, call
+    ``wrapper(label, **kwargs)`` instead. The default wrapper is ``SPAN``.
 
-    Any additional keyword arguments are passed to the function that generates
-    the anchor markup, which is :py:func:`~A` alias of the :py:func:`~tag`
-    function.
-
-    If the URLs match (meaning the page URL matches the target path), the label
-    will be passed to the wrapper function. The default wrapper function is
-    :py:func:`~SPAN`, so the label is wrapped in SPAN tag when the URLs
-    matches.::
+    The anchor escapes ``url`` as a double-quoted attribute. Validate the
+    destination separately. The anchor and default wrapper insert the
+    label verbatim. Escape external text before passing it as the label::
 
         >>> link_other('foo', '/here', '/there')
-        '<a href="/target">foo</a>'
+        '<a href="/here">foo</a>'
         >>> link_other('foo', '/there', '/there')
         '<span>foo</span>'
 
@@ -669,7 +526,7 @@ def link_other(label, url, path, wrapper=SPAN, **kwargs):
     functions in this module.::
 
         >>> link_other('foo', '/here', '/there', wrapper=BUTTON, _class='cls')
-        '<a class="cls" href="/target">foo</a>'
+        '<a href="/here" class="cls">foo</a>'
         >>> link_other('foo', '/there', '/there', wrapper=BUTTON, _class='cls')
         '<button class="cls">foo</button>'
 
@@ -680,10 +537,13 @@ def link_other(label, url, path, wrapper=SPAN, **kwargs):
 
 
 def quote_dict(mapping):
-    """URL quote keys and values of the passed in dict-like object.
+    """
+    Return a new :class:`QueryDict` with URL-quoted keys and values.
 
-    :param mapping:     ``bottle.MultiDict`` or ``dict``-like object
-    :returns:           dict with url quoted values
+    Pass unquoted data. Use every pair from ``allitems()`` when available,
+    otherwise use ``items()``. The input is unchanged. The stored strings
+    already contain escapes, so serializing the result with ``str()`` can
+    quote the percent signs again.
     """
     try:
         pairs = mapping.allitems()
@@ -696,7 +556,13 @@ def quote_dict(mapping):
 
 
 def quoted_url(route, **params):
-    """Build a URL from unquoted path and query parameters.
+    """
+    Build a URL for a named route on the current request's application.
+
+    Supply unquoted path and query values. Bottle builds the path from the
+    quoted parameters and encodes the remaining parameters as a query.
+    Only in the query, undo one layer of percent escaping (``%25`` to ``%``).
+    An input like ``%2F`` represents literal text, not a slash.
 
     Custom route filters must escape literal question marks and hash signs
     in their output to keep them part of the path.
@@ -710,11 +576,17 @@ def quoted_url(route, **params):
 
 def full_url(path='', with_scheme=False):
     """
-    Return full URL with an optional scheme, the domain, the port if it's not a
-    typical HTTP port (80 or 443), and an optional path.
+    Return a URL using the current request host and an optional path.
 
-    Note that the path is added to the URL verbatim, therefore it must start
-    with a forward slash and must be a string.
+    Hostnames, IPv4 and bracketed IPv6 are supported. The default prefix
+    is ``//``. Set ``with_scheme=True`` to include the request scheme.
+    Ports 80 and 443 are omitted regardless of scheme. Other ports are
+    retained. :func:`bottle_utils.common.full_url` includes the scheme,
+    defaults to a slash and retains explicitly supplied standard ports.
+
+    Supply a leading slash for a nonempty path. The path is appended
+    verbatim without adding the mount or query. This helper does not
+    validate Host or X-Forwarded-Host. Use trusted request data.
     """
 
     parts = _urlparts(request)
@@ -731,13 +603,12 @@ def full_url(path='', with_scheme=False):
 
 def to_qs(mapping):
     """
-    Convert a mapping object to query string appended to current path. This
-    function takes a ``bottle.MultiDict`` object or a ``dict``-like object that
-    supports ``items()`` call, and converts it to a query string appeneded to
-    the path in the current request context.
+    Append ``?`` and the quoted mapping to ``request.path`` as a string.
 
-    The values for each parameter is encoded as UTF-8 and escaped.
-
+    The path excludes ``SCRIPT_NAME``. The existing query is not merged.
+    An empty mapping leaves a trailing question mark. Provide decoded
+    keys and values. Repeated pairs from ``allitems()`` are grouped by key.
+    The source mapping is unchanged. See also :meth:`QueryDict.to_qs`.
     """
     qs = ['{}={}'.format(k, v) for k, v in quote_dict(mapping).allitems()]
     return request.path + '?' + '&'.join(qs)
@@ -748,25 +619,21 @@ _to_qdict = lambda qs: QueryDict(qs) if isinstance(qs, str) else qs
 
 def add_qparam(qs=None, **params):
     """
-    Add parameter to query string
+    Append keyword values and return a :class:`QueryDict`.
 
-    If query string is omitted ``request.query_string`` is used.
-
-    Any keyword arguments passed to this function will be converted to query
-    parameters.
-
-    The returned object is a :py:class:`~QueryDict` instance, which is a
-    ``bottle.MultiDict`` subclass.
+    A nonempty query string creates a new object. A nonempty
+    :class:`QueryDict` is modified in place. Omitted or falsy input,
+    including an empty mapping, selects ``request.query_string`` instead.
+    The same input rules apply to :func:`set_qparam` and :func:`del_qparam`.
 
     Example::
 
         >>> q = add_qparam('a=1', b=2)
         >>> str(q)
         'a=1&b=2'
-        >> q = add_qparam('a=1', a=2)
+        >>> q = add_qparam('a=1', a=2)
         >>> str(q)
         'a=1&a=2'
-
     """
     qs = qs or request.query_string
     qs = _to_qdict(qs)
@@ -775,16 +642,8 @@ def add_qparam(qs=None, **params):
 
 def set_qparam(qs=None, **params):
     """
-    Replace or add parameters to query string
-
-    If query string is omitted ``request.query_string`` is used.
-
-    Any keyword arguments passed to this function will be converted to query
-    parameters.
-
-    The returned object is a :py:class:`~QueryDict` instance, which is a
-    ``bottle.MultiDict`` subclass.
-
+    Replace all values for each supplied key, adding missing keys.
+    Return a :class:`QueryDict` using the input rules of :func:`add_qparam`.
     """
     qs = qs or request.query_string
     qs = _to_qdict(qs)
@@ -793,16 +652,9 @@ def set_qparam(qs=None, **params):
 
 def del_qparam(qs=None, *params):
     """
-    Remove query string parameters
-
-    If query string is ``None`` or empty, ``request.query_string`` is used.
-
-    Second and subsequent positional arguments are query parameter names to be
-    removed from the query string.
-
-    The returned object is a :py:class:`~QueryDict` instance, which is a
-    ``bottle.MultiDict`` subclass.
-
+    Remove every occurrence of the positional keys after ``qs``.
+    Pass ``None`` first to use the request query. Missing keys are ignored.
+    Return a :class:`QueryDict` using the input rules of :func:`add_qparam`.
     """
     qs = qs or request.query_string
     qs = _to_qdict(qs)
@@ -811,15 +663,15 @@ def del_qparam(qs=None, *params):
 
 def perc_range(n, min_val, max_val, rounding=2):
     """
-    Return percentage of `n` within `min_val` to `max_val` range. The
-    ``rounding`` argument is used to specify the number of decimal places to
-    include after the floating point.
+    Return a numeric percentage for ascending numeric bounds.
 
-    Example::
+    Clamp to 0 through 100 before applying ``round`` with ``rounding``
+    decimal places. Integer inputs can produce a float, even at zero
+    decimal places. Equal integer or float bounds raise ``ZeroDivisionError``.
+    Reversed bounds are unchecked and can produce negative percentages::
 
         >>> perc_range(40, 20, 60)
-        50
-
+        50.0
     """
     return round(
         min([1, max([0, n - min_val]) / (max_val - min_val)]) * 100, rounding)
