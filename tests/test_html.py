@@ -18,6 +18,7 @@ import urllib.parse as urlparse
 import bottle
 import webtest
 
+import bottle_utils.common as common
 import bottle_utils.html as mod
 
 
@@ -733,3 +734,105 @@ def test_full_domain(request, parts, expected, path, with_scheme):
     request.urlparts = urlparse.urlsplit(parts)
     ret = mod.full_url(path=path, with_scheme=with_scheme)
     assert ret == expected
+
+
+@pytest.mark.parametrize('encoded, decoded', [
+    ('plain', 'plain'),
+    ('', ''),
+    ('%E6%97%A5%E6%9C%AC', '日本'),
+    ('%ED%95%9C%EA%B5%AD', '한국'),
+    ('%F0%9F%98%80', '😀'),
+    ('a%20b%2Fc%25+%2B', 'a b/c%++'),
+])
+def test_urlunquote(encoded, decoded):
+    assert mod.urlunquote(encoded) == decoded
+    assert mod.urlunquote(mod.urlquote(decoded)) == decoded
+
+
+def test_urlunquote_bytes():
+    assert mod.urlunquote(b'%E6%97%A5+%FF') == '日+\ufffd'
+
+
+@pytest.mark.parametrize('timestamp, fmt, expected', [
+    ('2025-08-13T15:04:09', '%d/%m/%Y %H:%M:%S', '13/08/2025 15:04:09'),
+    ('2024-02-29', '%Y-%m-%d', '2024-02-29'),
+    ('2024-06-01T23:45:00+09:00', '%H:%M %z', '23:45 +0900'),
+])
+def test_strft(timestamp, fmt, expected):
+    assert mod.strft(timestamp, fmt) == expected
+
+
+@pytest.mark.parametrize('timestamp, error', [('not a date', ValueError), (None, TypeError)])
+def test_strft_invalid_input(timestamp, error):
+    with pytest.raises(error):
+        mod.strft(timestamp, '%Y-%m-%d')
+
+
+@pytest.mark.parametrize('value, expected', [
+    (10, 0), (20, 0), (40, 50), (60, 100), (70, 100), (25.5, 13.75),
+])
+def test_perc_range(value, expected):
+    assert mod.perc_range(value, 20, 60) == expected
+
+
+def test_perc_range_rounding():
+    assert mod.perc_range(2, 0, 3) == 66.67
+    assert mod.perc_range(2, 0, 3, rounding=0) == 67
+    assert mod.perc_range(2, 0, 3, rounding=3) == 66.667
+
+
+@pytest.fixture
+def url_app():
+    environ = bottle.request.environ
+    response = bottle.response.copy(cls=bottle.HTTPResponse)
+    response.body = bottle.response.body
+    try:
+        yield bottle.Bottle()
+    finally:
+        bottle.request.bind(environ)
+        response.apply(bottle.response)
+
+
+def test_module_to_qs(url_app):
+    @url_app.get('/catalog/items')
+    def items():
+        return mod.to_qs({'q &': '日本 +&=?#%', 'empty': ''})
+
+    result = webtest.TestApp(url_app).get('/catalog/items?old=1')
+    assert result.text == '/catalog/items?q%20%26=%E6%97%A5%E6%9C%AC%20%2B%26%3D%3F%23%25&empty='
+
+
+def test_module_to_qs_multidict(url_app):
+    @url_app.get('/tags')
+    def tags():
+        params = bottle.MultiDict()
+        params.append('tag', 'second')
+        params.append('tag', '')
+        params.append('tag', 'first')
+        return mod.to_qs(params)
+
+    assert webtest.TestApp(url_app).get('/tags').text == '/tags?tag=second&tag=&tag=first'
+
+
+def test_module_to_qs_decoded_query(url_app):
+    @url_app.get('/search')
+    def search():
+        return mod.to_qs(bottle.request.query.decode())
+
+    result = webtest.TestApp(url_app).get('/search?q=%E6%97%A5+%2B&v=1&v=2')
+    assert result.text == '/search?q=%E6%97%A5%20%2B&v=1&v=2'
+
+
+@pytest.mark.parametrize('origin, html_origin', [
+    ('http://example.org:80', 'http://example.org'),
+    ('https://example.org:443', 'https://example.org'),
+    ('https://example.org:8443', 'https://example.org:8443'),
+])
+def test_full_url_in_request(url_app, origin, html_origin):
+    @url_app.get('/build')
+    def build():
+        return dict(common=common.full_url('/target'),
+                    html=mod.full_url('/target', with_scheme=True))
+
+    result = webtest.TestApp(url_app).get(origin + '/build')
+    assert result.json == {'common': origin + '/target', 'html': html_origin + '/target'}
