@@ -1,4 +1,6 @@
 Unreleased
+  - Preserve IPv6 brackets and avoid duplicate ports in common.full_url(),
+    html.full_url() and metadata URLs, including the WSGI SERVER_NAME fallback.
   - Percent-encode WSGI paths and mount points in automatic locale redirects.
     Preserve the original query string and literal path characters such as
     question marks, number signs and percent signs.

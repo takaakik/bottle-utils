@@ -83,18 +83,32 @@ def html_escape(html):
     return html
 
 
+def _urlparts(req):
+    parts = req.urlparts
+    env = req.environ
+    if not env.get('HTTP_X_FORWARDED_HOST') and not env.get('HTTP_HOST'):
+        # Bottle appends the port to SERVER_NAME without bracketing bare IPv6.
+        name = env.get('SERVER_NAME', '')
+        if name.count(':') >= 2 and not name.startswith('['):
+            parts = parts._replace(netloc='[' + name + ']' + parts.netloc[len(name):])
+    return parts
+
+
 def full_url(path='/'):
     """
     Convert a specified path to full URL based on request data. This function
     uses the current request context information about the request URL to
     construct a full URL using specified path. In particular it uses
     ``bottle.request.urlparts`` to obtain information about scheme, hostname,
-    and port (if any).
+    and port (if any). Explicit standard ports are retained.
 
     Because it uses the request context, it cannot be called outside a request.
     """
-    parts = request.urlparts
-    url = parts.scheme + '://' + parts.hostname
+    parts = _urlparts(request)
+    hostname = parts.hostname
+    if ':' in hostname:
+        hostname = '[' + hostname + ']'
+    url = parts.scheme + '://' + hostname
     if parts.port:
         url += ':' + str(parts.port)
     return url + path

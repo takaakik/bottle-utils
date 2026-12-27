@@ -8,7 +8,7 @@ from decimal import Decimal
 from dateutil.parser import parse
 from bottle import request, MultiDict
 
-from .common import to_bytes, to_unicode, attr_escape, html_escape
+from .common import _urlparts, to_bytes, to_unicode, attr_escape, html_escape
 
 
 SIZES = 'KMGTP'
@@ -711,23 +711,22 @@ def quoted_url(route, **params):
 def full_url(path='', with_scheme=False):
     """
     Return full URL with an optional scheme, the domain, the port if it's not a
-    typical http port, and an optional path.
+    typical HTTP port (80 or 443), and an optional path.
 
     Note that the path is added to the URL verbatim, therefore it must start
     with a forward slash and must be a string.
     """
 
-    try:
-        domain, _ = request.urlparts.netloc.rsplit(':')
-    except ValueError:
-        domain = request.urlparts.netloc
-    if request.urlparts.port in HTTP_PORTS or request.urlparts.port is None:
-        port = ''
-    else:
-        port = ':' + str(request.urlparts.port)
-    scheme = str(request.urlparts.scheme + "://") if with_scheme else '//'
-
-    return ''.join([scheme, domain, port, path])
+    parts = _urlparts(request)
+    domain = parts.netloc
+    port = parts.port
+    if port is not None:
+        # SplitResult has identified a port. Keep the original host spelling.
+        domain = domain.rpartition(':')[0]
+        if port not in HTTP_PORTS:
+            domain += ':' + str(port)
+    scheme = parts.scheme + '://' if with_scheme else '//'
+    return ''.join([scheme, domain, path])
 
 
 def to_qs(mapping):

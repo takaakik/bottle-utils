@@ -20,6 +20,7 @@ import webtest
 
 import bottle_utils.common as common
 import bottle_utils.html as mod
+from bottle_utils.meta import Metadata
 
 
 MOD = 'bottle_utils.html.'
@@ -836,3 +837,55 @@ def test_full_url_in_request(url_app, origin, html_origin):
 
     result = webtest.TestApp(url_app).get(origin + '/build')
     assert result.json == {'common': origin + '/target', 'html': html_origin + '/target'}
+
+
+@pytest.mark.parametrize('scheme, host, common_host, html_host', [
+    ('http', 'Example.org', 'example.org', 'Example.org'),
+    ('https', '192.0.2.1:443', '192.0.2.1:443', '192.0.2.1'),
+    ('http', '[::1]', '[::1]', '[::1]'),
+    ('http', '[::1]:8080', '[::1]:8080', '[::1]:8080'),
+    ('http', '[2001:db8::1]:80', '[2001:db8::1]:80', '[2001:db8::1]'),
+    ('https', '[2001:db8::2]:443', '[2001:db8::2]:443', '[2001:db8::2]'),
+    ('https', '[2001:db8:1:2:3:4:5:6]:8443',
+     '[2001:db8:1:2:3:4:5:6]:8443', '[2001:db8:1:2:3:4:5:6]:8443'),
+])
+def test_full_url_host(url_app, scheme, host, common_host, html_host):
+    path = '/sub/x?q=a%20b&x=1'
+
+    @url_app.get('/build')
+    def build():
+        return dict(common=common.full_url(path), metadata=Metadata.make_full(path),
+                    html=mod.full_url(path, True), relative=mod.full_url(path),
+                    origin=mod.full_url())
+
+    result = webtest.TestApp(url_app).get(
+        '/build?old=1', headers={'Host': host},
+        extra_environ={'wsgi.url_scheme': scheme, 'SCRIPT_NAME': '/sub'})
+    absolute = scheme + '://' + common_host + path
+    assert result.json == {
+        'common': absolute, 'metadata': absolute,
+        'html': scheme + '://' + html_host + path,
+        'relative': '//' + html_host + path, 'origin': '//' + html_host,
+    }
+
+
+@pytest.mark.parametrize('server, port, expected', [
+    ('example.org', '80', 'example.org'),
+    ('192.0.2.1', '8080', '192.0.2.1:8080'),
+    ('::1', '80', '[::1]'),
+    ('2001:db8::1', '8080', '[2001:db8::1]:8080'),
+    ('[::1]', '8080', '[::1]:8080'),
+])
+def test_full_url_without_host(url_app, server, port, expected):
+    @url_app.get('/build')
+    def build():
+        return dict(common=common.full_url('/x'), html=mod.full_url('/x', True))
+
+    def without_host(environ, start_response):
+        environ.pop('HTTP_HOST', None)
+        environ.update(SERVER_NAME=server, SERVER_PORT=port)
+        return url_app(environ, start_response)
+
+    result = webtest.TestApp(without_host).get('/build')
+    url = 'http://' + expected + '/x'
+    assert result.json == {'common': url, 'html': url}
