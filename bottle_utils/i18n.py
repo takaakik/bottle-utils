@@ -2,6 +2,7 @@ import gettext
 import functools
 
 from collections.abc import MutableMapping as DictMixin
+from urllib.parse import quote_from_bytes as _quote_from_bytes
 from warnings import warn
 
 from bottle import (redirect,
@@ -231,6 +232,10 @@ class I18NPlugin(object):
     routes. The plugin and middleware parts were merged into one class because
     they depend on each other and can't really be used separately.
 
+    Automatic locale redirects quote the WSGI path and preserve the raw
+    query string. ``request.original_path`` still contains the original WSGI
+    path with the query appended, not a URL suitable for redirection.
+
     During initialization, the class will set up references to locales,
     directory paths, and build a mapping between locale names and appropriate
     gettext translation APIs. The translation APIs are created using the
@@ -385,9 +390,19 @@ class I18NPlugin(object):
                 if locale:
                     response.set_cookie('locale', locale, path='/')
                 if locale not in self.locales:
-                    # ORIGINAL_PATH is relative to the middleware's mount.
-                    mount = request.environ.get(_MOUNT_KEY, '')
-                    redirect(i18n_path(mount + request.original_path, default_locale))
+                    mount = request.environ.get(_MOUNT_KEY)
+                    if mount is None:
+                        # Without the middleware, the path may already be Unicode.
+                        redirect(i18n_path(request.original_path, default_locale))
+                    # Recover PEP 3333 path bytes before quoting, separately
+                    # from the already encoded query string.
+                    path = request.environ['ORIGINAL_PATH']
+                    prefix = '/' + default_locale if default_locale else ''
+                    target = (_quote_from_bytes(mount.encode('latin1')) + prefix
+                              + _quote_from_bytes(path.encode('latin1')))
+                    if query_string:
+                        target += '?' + query_string
+                    redirect(target)
                 else:
                     request.gettext = self.gettext_apis[locale]
             else:

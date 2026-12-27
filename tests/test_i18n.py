@@ -525,3 +525,81 @@ def test_locale_outside_mount(mounted_client, client, app, monkeypatch):
     redirect = client.get('/sub/links?x=1', status=302)
     assert urlsplit(redirect.location).path == '/en/sub/links'
     assert redirect.follow(status=200).json['current'] == '/en/sub/links?x=1'
+
+
+@pytest.fixture
+def item_app(mounted_client, app):
+    @app.get('/item/<word>', name='item')
+    @app.get('/plain/<word>', no_i18n=True)
+    def item(word):
+        req = bottle.request
+        return dict(word=word, locale=req.locale, path=req.path,
+                    original=req.original_path, query=req.query_string)
+
+    return mounted_client
+
+
+@pytest.mark.parametrize('encoded, word', [
+    ('simple', 'simple'),
+    ('%E6%97%A5', '日'),
+    ('%ED%95%9C', '한'),
+    ('%E4%B8%AD', '中'),
+    ('%F0%9F%98%80', '😀'),
+    ('caf%C3%A9', 'café'),
+    ('a%20b', 'a b'),
+    ('a%2Bb', 'a+b'),
+    ('100%25', '100%'),
+    ('a%3Fb', 'a?b'),
+    ('a%23b', 'a#b'),
+    ('%252F', '%2F'),
+    ('%2520', '%20'),
+])
+def test_redirect_encoded_item(item_app, encoded, word):
+    web = item_app('')
+    query = 'q=%e6%97%a5&k=&k=2&flag&literal=%252F&space=a+b'
+    redirect = web.get('/item/' + encoded + '?' + query, status=302)
+    location = urlsplit(redirect.headers['Location'])
+    assert location.path == '/en/item/' + encoded
+    assert location.query == query
+    assert location.fragment == ''
+    result = redirect.follow(status=200)
+    assert result.json == {
+        'word': word, 'locale': 'en', 'path': '/item/' + word, 'query': query,
+        'original': '/en/item/' + word.encode('utf8').decode('latin1') + '?' + query,
+    }
+
+
+@pytest.mark.parametrize('prefix, encoded', [
+    ('/sub', '/sub'),
+    ('/services/my shop', '/services/my%20shop'),
+    ('/日/é?#', '/%E6%97%A5/%C3%A9%3F%23'),
+])
+def test_redirect_encoded_mount(item_app, prefix, encoded):
+    web = item_app(prefix.encode('utf8').decode('latin1'))
+    item = '/item/a%3Fb%23c'
+    localized = encoded + '/fr' + item
+    assert web.get(localized, status=200).json['word'] == 'a?b#c'
+    redirect = web.get(encoded + item, status=302)
+    assert urlsplit(redirect.location).path == localized
+    assert redirect.follow(status=200).json['word'] == 'a?b#c'
+    plain = web.get(encoded + '/plain/a%3Fb', status=200)
+    assert plain.json['word'] == 'a?b'
+    assert 'Set-Cookie' not in plain.headers
+
+
+def test_encoded_item_outside_mount(item_app, client, app, monkeypatch):
+    monkeypatch.setattr(client.app, 'app', _mount('/my shop', app))
+    redirect = client.get('/my%20shop/item/%252F', status=302)
+    assert urlsplit(redirect.location).path == '/en/my%20shop/item/%252F'
+    assert redirect.follow(status=200).json['word'] == '%2F'
+
+
+def test_explicit_and_named_encoded_urls(item_app, app):
+    @app.get('/build')
+    def build():
+        expected = '/sub/en/item/100%25'
+        return dict(explicit=str(mod.i18n_path('/item/100%25')),
+                    named=mod.i18n_url('item', word='100%') == expected)
+
+    result = item_app('/sub').get('/sub/en/build')
+    assert result.json == {'explicit': '/sub/en/item/100%25', 'named': True}
