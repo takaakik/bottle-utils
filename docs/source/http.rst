@@ -63,6 +63,22 @@ For a known positive size, the response advertises ``Accept-Ranges: bytes``.
   has no strong validator. A normal GET then returns the full body with 200
   unless an earlier condition produced 304.
 
+Cache control
+-------------
+
+:func:`~bottle_utils.http.no_cache` replaces Cache-Control with
+``private, no-cache`` on ordinary responses and on an ``HTTPResponse`` or
+``HTTPError`` returned or raised by the handler. This includes responses
+from ``send_file()``, redirects and aborts.
+
+Shared caches must not store the response. A private cache may store it
+but must revalidate it before reuse. If storage must be prohibited, set
+``Cache-Control: no-store`` directly instead of using this decorator.
+
+The decorator acts when the handler returns or raises. A custom error
+handler or middleware that later replaces the response must set the cache
+policy on the new response.
+
 Stream ownership
 ----------------
 
@@ -70,7 +86,10 @@ Pass a fresh stream positioned at the start. Do not close it in a
 ``with`` block around the return statement. Bottle may read it after the
 handler returns.
 
-The response owns the stream when you call ``send_file()``. HEAD, 304 and
+If ``send_file()`` fails before returning a response, the stream may still
+be open. The caller is responsible for closing it in that case.
+
+The returned response owns the stream. HEAD, 304 and
 416 close it immediately if it has a ``close()`` method. Streaming responses
 release it on completion or when the WSGI server closes the iterator after
 an error or early disconnect. If you discard the response before handing

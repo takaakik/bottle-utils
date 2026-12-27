@@ -67,10 +67,10 @@ _MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
 
 def no_cache(func):
     """
-    Disable caching on a handler. The decorated handler will have
-    ``Cache-Control`` header set to ``private, no-cache``.
-
-    This is useful for responses that contain data that cannot be reused.
+    Set Cache-Control to ``private, no-cache`` on the handler's response,
+    including a returned or raised ``HTTPResponse``. Private caches must
+    revalidate before reuse. Use ``no-store`` to prohibit storage.
+    A later replacement response needs its own cache policy.
 
     Simply decorate a handler with it::
 
@@ -81,8 +81,13 @@ def no_cache(func):
     """
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
-        resp = func(*args, **kwargs)
-        response.headers['Cache-Control'] = 'private, no-cache'
+        try:
+            resp = func(*args, **kwargs)
+        except HTTPResponse as exc:
+            exc.headers['Cache-Control'] = 'private, no-cache'
+            raise
+        target = resp if isinstance(resp, HTTPResponse) else response
+        target.headers['Cache-Control'] = 'private, no-cache'
         return resp
     return wrapper
 
@@ -206,7 +211,8 @@ class _RangeBody:
 def send_file(content, filename, size=None, timestamp=None):
     """
     Return a new Bottle response for a binary stream, such as a generated file.
-    The response takes ownership of the stream. Close the response yourself
+    The response takes ownership of the stream. If construction fails, the
+    caller may still need to close the stream. Close the response yourself
     if you discard it. Change headers on the returned response directly.
 
     Use a filename or a dotted extension for ``filename``. It determines

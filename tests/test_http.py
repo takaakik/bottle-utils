@@ -559,3 +559,143 @@ def test_iter_read_range_partial_close_leaves_stream_open():
         assert next(chunks) == DATA[1:3]
         chunks.close()
         assert not stream.closed and stream.closes == 0
+
+
+@pytest.fixture
+def cache_app():
+    app = bottle.Bottle()
+    app.config['catchall'] = False
+    return app
+
+
+@pytest.mark.parametrize('body', [b'OK', {'result': 'OK'}])
+def test_no_cache_regular_response(cache_app, body):
+    @cache_app.get('/')
+    @no_cache
+    def index():
+        bottle.response.set_header('Cache-Control', 'public, max-age=60')
+        return body
+
+    result = TestApp(cache_app).get('/', status=200)
+    assert result.headers['Cache-Control'] == 'private, no-cache'
+    assert (result.json if isinstance(body, dict) else result.body) == body
+
+
+@pytest.mark.parametrize('raised', [False, True])
+@pytest.mark.parametrize('status', [201, 403])
+def test_no_cache_http_response(cache_app, raised, status):
+    reply = (bottle.HTTPError(403, 'Denied') if status == 403 else
+             bottle.HTTPResponse(b'created', status=201))
+    reply.set_header('Cache-Control', 'public, max-age=60')
+    reply.set_header('X-Test', 'preserved')
+
+    @cache_app.get('/')
+    @no_cache
+    def index():
+        if raised:
+            raise reply
+        return reply
+
+    result = TestApp(cache_app).get('/', status=status)
+    assert result.headers.getall('Cache-Control') == ['private, no-cache']
+    assert result.headers['X-Test'] == 'preserved'
+    assert result.content_length == len(result.body)
+    if status == 201:
+        assert result.body == b'created'
+    else:
+        assert 'Denied' in result.text
+
+
+@pytest.mark.parametrize('status', [302, 403])
+def test_no_cache_redirect_and_abort(cache_app, status):
+    @cache_app.get('/')
+    @no_cache
+    def index():
+        if status == 302:
+            bottle.redirect('http://localhost:8080/next', code=302)
+        bottle.abort(403, 'Denied')
+
+    result = TestApp(cache_app).get('/', status=status)
+    assert result.headers['Cache-Control'] == 'private, no-cache'
+    if status == 302:
+        assert result.location == 'http://localhost:8080/next'
+    else:
+        assert 'Denied' in result.text
+
+
+@pytest.mark.parametrize('method, headers, status', [
+    ('get', {}, 200),
+    ('get', {'Range': 'bytes=1-3'}, 206),
+    ('get', {'If-Modified-Since': MODIFIED}, 304),
+    ('get', {'Range': 'bytes=6-'}, 416),
+    ('head', {}, 200),
+])
+def test_no_cache_send_file(cache_app, method, headers, status):
+    with TrackedStream(DATA) as stream:
+        @cache_app.get('/')
+        @no_cache
+        def download():
+            return send_file(stream, 'image.png', len(DATA), 946684800)
+
+        result = getattr(TestApp(cache_app), method)('/', headers=headers, status=status)
+        assert result.headers['Cache-Control'] == 'private, no-cache'
+        assert stream.closed and stream.closes == 1
+        if status == 416:
+            assert result.headers['Content-Range'] == 'bytes */6'
+            assert result.content_length == len(result.body)
+            assert result.content_type == 'text/html'
+        elif status == 304:
+            assert result.body == b''
+            assert 'Content-Range' not in result.headers
+        else:
+            expected = DATA[1:4] if status == 206 else DATA
+            assert result.body == (b'' if method == 'head' else expected)
+            assert result.content_type == 'image/png'
+            assert result.content_length == len(expected)
+            assert result.headers['Last-Modified'] == MODIFIED
+            if status == 206:
+                assert result.headers['Content-Range'] == 'bytes 1-3/6'
+
+
+def test_no_cache_replacement_response(cache_app):
+    error = bottle.HTTPError(403, 'Denied')
+
+    @cache_app.get('/')
+    @no_cache
+    def index():
+        raise error
+
+    @cache_app.error(403)
+    def replace(original):
+        assert original is error
+        assert original.headers['Cache-Control'] == 'private, no-cache'
+        # A new response created after the decorator runs owns its headers.
+        return bottle.HTTPResponse('replacement', status=403,
+                                   headers={'Cache-Control': 'no-store'})
+
+    result = TestApp(cache_app).get('/', status=403)
+    assert result.text == 'replacement'
+    assert result.headers['Cache-Control'] == 'no-store'
+
+
+def test_no_cache_python_exception(cache_app):
+    failure = ValueError('failed')
+
+    @cache_app.get('/')
+    @no_cache
+    def index():
+        raise failure
+
+    with pytest.raises(ValueError) as caught:
+        TestApp(cache_app).get('/')
+    assert caught.value is failure
+
+
+def test_no_cache_metadata():
+    def example():
+        """Example handler."""
+
+    wrapped = no_cache(example)
+    assert wrapped.__wrapped__ is example
+    assert wrapped.__name__ == example.__name__
+    assert wrapped.__doc__ == example.__doc__

@@ -1,4 +1,7 @@
 Unreleased
+  - Apply no_cache() to returned and raised HTTP responses, including
+    send_file(), redirects and errors. Existing Cache-Control directives
+    are replaced with private, no-cache.
   - Recognize standalone dotted extensions in get_mimetype() and send_file().
     A bare .html now selects text/html. Extension matching remains case-sensitive.
   - Generate and validate English HTTP dates independently of LC_TIME.
