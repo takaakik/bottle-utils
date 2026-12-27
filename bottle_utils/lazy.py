@@ -1,6 +1,4 @@
-"""
-.. module:: bottle_utils.lazy
-   :synopsis: Lazy evaluation
+"""Deferred calls with optional per-proxy caching.
 
 .. moduleauthor:: Outernet Inc <hello@outernet.is>
 """
@@ -13,14 +11,15 @@ __all__ = ('Lazy', 'CachingLazy', 'lazy', 'caching_lazy')
 
 
 class Lazy(object):
-    """
-    Lazy proxy object. This proxy always evaluates the function when it is
-    used.
+    """Defer a call to ``_func(*args, **kwargs)`` without caching its result.
 
-    Any positional and keyword arguments that are passed to the constructor are
-    stored and passed to the function except the ``_func`` argument which is
-    the function itself. Because of this, the wrapped callable cannot use an
-    argument named ``_func`` itself.
+    The proxy holds references to the callable and its arguments. Each
+    evaluation calls the function again. Reserve ``_func`` for the callable
+    itself. Exceptions from the call can surface when using the proxy.
+
+    Only selected operations delegate to the result. For example, ``str``,
+    ``bool`` and missing attribute lookups evaluate the proxy. Calling the
+    proxy evaluates it and then calls the result without arguments.
     """
 
     def __init__(self, _func, *args, **kwargs):
@@ -114,11 +113,11 @@ class Lazy(object):
 
 
 class CachingLazy(Lazy):
-    """
-    Caching version of the :py:class:`~Lazy` class. Unlike the parent class,
-    this class only evaluates the callable once, and remembers the resutls. On
-    subsequent use, it returns the original result. This is probably closer to
-    the behavior of a normal return value.
+    """Defer a call like :class:`Lazy` and keep the first result per proxy.
+
+    Later evaluations reuse the same object. If the first call raises,
+    the exception propagates but the proxy currently retains ``None``.
+    Discard the proxy after a failure.
     """
 
     def __init__(self, _func, *args, **kwargs):
@@ -135,16 +134,10 @@ class CachingLazy(Lazy):
 
 
 def lazy(fn):
-    """
-    Convert a function into lazily evaluated version. This decorator causes the
-    function to return a :py:class:`~Lazy` proxy instead of the actual results.
+    """Decorate ``fn`` so each call creates a fresh :class:`Lazy` proxy.
 
-    Usage is simple::
-
-        @lazy
-        def my_lazy_func():
-            return 'foo'
-
+    The wrapper records positional and keyword arguments immediately.
+    Evaluating the proxy calls ``fn`` with those arguments each time.
     """
     @wraps(fn)
     def wrapper(*args, **kwargs):
@@ -153,17 +146,10 @@ def lazy(fn):
 
 
 def caching_lazy(fn):
-    """
-    Convert a function into cached lazily evaluated version. This decorator
-    modifies the function to return a :py:class:`~CachingLazy` proxy instead of
-    the actual result.
+    """Decorate ``fn`` so each call creates a fresh :class:`CachingLazy` proxy.
 
-    This decorator has no arguments::
-
-        @caching_lazy
-        def my_lazy_func():
-            return 'foo'
-
+    Only evaluations of the same proxy share a result. Separate calls
+    with identical arguments create independent proxies.
     """
     @wraps(fn)
     def wrapper(*args, **kwargs):
