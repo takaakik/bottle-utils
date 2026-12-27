@@ -1,7 +1,4 @@
 """
-.. module:: bottle_utils.http
-   :synopsis: HTTP headers and streaming responses
-
 .. moduleauthor:: Outernet Inc <hello@outernet.is>
 """
 

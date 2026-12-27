@@ -252,24 +252,3 @@ texinfo_documents = [
 
 # If true, do not generate a @detailmenu in the "Top" node's menu.
 #texinfo_no_detailmenu = False
-
-
-def format_api_docs(app, what, name, obj, options, lines):
-    """Adapt legacy docstrings for Sphinx without changing runtime code."""
-    if what == "module" and lines[:1] == [f".. module:: {name}"]:
-        # Automodule already supplies the module directive.
-        del lines[:2]
-    if name == "bottle_utils.html.vinput" and "::" in lines:
-        i = lines.index("::")
-        lines[i:i + 1] = ["", "::", ""]
-    for i, line in enumerate(lines):
-        lines[i] = (line.replace(" (unicode in Python 2.x)", "")
-                    .replace(" (or just string in Py3)", "")
-                    .replace(" (or just string in Py2)", "")
-                    .replace("real ``pgettext()`.", "real ``pgettext()``.")
-                    .replace("http://bottlepy.org/docs/0.12/", "https://bottlepy.org/docs/stable/")
-                    .replace("https://docs.python.org/3.4/", "https://docs.python.org/3/"))
-
-
-def setup(app):
-    app.connect("autodoc-process-docstring", format_api_docs)
