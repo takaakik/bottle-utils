@@ -1,10 +1,6 @@
 from collections import OrderedDict
 
-try:
-    from bottle_utils.i18n import lazy_gettext as _
-except ImportError:
-    _ = lambda x: x
-
+from ._messages import _message as _
 from .fields import DormantField, Field, ErrorMixin
 from .exceptions import ValidationError
 

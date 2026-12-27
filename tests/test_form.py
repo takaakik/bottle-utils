@@ -10,11 +10,15 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
+import gettext
 from unittest import mock
 
+import bottle
 import pytest
+import webtest
 
 import bottle_utils.form as mod
+from bottle_utils.i18n import I18NPlugin
 
 
 class TestValidator(object):
@@ -345,8 +349,7 @@ class TestForm(object):
         }
 
 
-@mock.patch('bottle_utils.i18n.request')
-def test_form_integration(request):
+def test_form_integration():
 
     class SomeForm(mod.Form):
         name = mod.StringField('Name', validators=[mod.Required()])
@@ -356,16 +359,99 @@ def test_form_integration(request):
                                         validators=[mod.Required()],
                                         value='terms_ok')
 
-    form = SomeForm({})
-    assert not form.is_valid()
-    assert form.name.error
-    assert form.age.error
-    assert form.accept_terms.error
-    assert not form.info.error
+    app = bottle.Bottle()
 
-    form = SomeForm({'name': 'test', 'age': 99, 'accept_terms': 'terms_ok'})
-    assert form.is_valid()
-    assert form.processed_data == {'name': 'test',
-                                   'age': 99,
-                                   'info': '',
-                                   'accept_terms': True}
+    @app.post('/')
+    def submit():
+        form = SomeForm(bottle.request.forms)
+        if form.is_valid():
+            return dict(data=form.processed_data)
+        return dict(errors={name: str(getattr(form, name).error)
+                            for name in form.fields})
+
+    client = webtest.TestApp(app)
+    assert client.post('/').json == {'errors': {
+        'name': 'This field is required',
+        'age': 'This field is required',
+        'accept_terms': 'This field is required',
+        'info': '',
+    }}
+    data = {'name': 'test', 'age': '99', 'accept_terms': 'terms_ok'}
+    assert client.post('/', data).json == {'data': {
+        'name': 'test', 'age': 99, 'info': '', 'accept_terms': True,
+    }}
+
+
+@pytest.mark.parametrize('field, value, expected', [
+    (mod.StringField(validators=[mod.Required()]), '   ', 'This field is required'),
+    (mod.IntegerField(), 'bad', 'Invalid value for this field'),
+    (mod.FloatField(), 'bad', 'Invalid value for this field'),
+    (mod.DateField(), 'bad', 'bad does not look like a valid date'),
+    (mod.IntegerField(validators=[mod.InRangeValidator(1, 5)]), '0', '0 is too small'),
+    (mod.IntegerField(validators=[mod.InRangeValidator(1, 5)]), '6', '6 is too large'),
+    (mod.StringField(validators=[mod.LengthValidator(2, 4)]), 'x', 'Must be at least 2 long'),
+    (mod.StringField(validators=[mod.LengthValidator(2, 4)]), 'abcde', 'Must not be longer than 4'),
+    (mod.StringField(validators=[mod.Required()], messages={'required': 'Missing: {value}'}),
+     '', 'Missing: (empty)'),
+])
+def test_field_error_without_i18n(field, value, expected):
+    class InputForm(mod.Form):
+        item = field
+
+    app = bottle.Bottle()
+
+    @app.post('/')
+    def submit():
+        form = InputForm(bottle.request.forms)
+        return dict(valid=form.is_valid(), error=str(form.item.error),
+                    translated=hasattr(bottle.request, 'gettext'))
+
+    assert webtest.TestApp(app).post('/', {'item': value}).json == {
+        'valid': False, 'error': expected, 'translated': False,
+    }
+
+
+def test_form_error_without_i18n():
+    class InvalidForm(mod.Form):
+        def validate(self):
+            raise mod.ValidationError('unknown')
+
+    app = bottle.Bottle()
+
+    @app.post('/')
+    def submit():
+        form = InvalidForm(bottle.request.forms)
+        return dict(valid=form.is_valid(), error=str(form.error))
+
+    assert webtest.TestApp(app).post('/').json == {
+        'valid': False, 'error': 'Form contains invalid data.',
+    }
+
+
+def test_form_translation_per_request(monkeypatch):
+    class InputForm(mod.Form):
+        item = mod.StringField(validators=[mod.Required()])
+
+    app = bottle.Bottle()
+    app.config['catchall'] = False
+    monkeypatch.setattr(bottle.BaseTemplate, 'defaults', {})
+    french = gettext.NullTranslations()
+    translate = mock.Mock(return_value='Champ obligatoire')
+    french.gettext = translate
+    with mock.patch('gettext.translation', side_effect=[gettext.NullTranslations(), french]):
+        plugin = I18NPlugin(app, [('en', 'English'), ('fr', 'French')], 'en', 'unused')
+
+    @app.post('/')
+    def submit():
+        form = InputForm(bottle.request.forms)
+        assert not form.is_valid()
+        return str(form.item.error)
+
+    client = webtest.TestApp(plugin)
+    translate.assert_not_called()
+    assert client.post('/fr/').text == 'Champ obligatoire'
+    translate.assert_called_with('This field is required')
+    assert client.post('/en/').text == 'This field is required'
+    translate.side_effect = AttributeError('translation failed')
+    with pytest.raises(AttributeError, match='translation failed'):
+        client.post('/fr/')

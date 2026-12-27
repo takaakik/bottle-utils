@@ -1,8 +1,4 @@
-try:
-    from bottle_utils.i18n import lazy_gettext as _
-except ImportError:
-    _ = lambda x: x
-
+from ._messages import _message as _
 from .exceptions import ValidationError
 from .validators import DateValidator
 

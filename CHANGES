@@ -1,4 +1,6 @@
 Unreleased
+  - Display built-in form validation errors in English without I18NPlugin.
+    Configured translations still resolve when the message is used.
   - Apply no_cache() to returned and raised HTTP responses, including
     send_file(), redirects and errors. Existing Cache-Control directives
     are replaced with private, no-cache.
