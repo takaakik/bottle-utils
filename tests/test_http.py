@@ -31,6 +31,16 @@ def test_no_cache():
     ('photo.jpg', 'image/jpeg'),
     ('report.pdf', 'application/pdf'),
     ('data.json', 'application/json'),
+    ('.pdf', 'application/pdf'),
+    ('.png', 'image/png'),
+    ('.PDF', 'text/plain'),
+    ('image.PNG', 'text/plain'),
+    ('photo.JpG', 'text/plain'),
+    ('pdf', 'text/plain'),
+    ('.env', 'text/plain'),
+    ('dir/.pdf', 'text/plain'),
+    ('.config.json', 'application/json'),
+    ('archive.tar.gz', 'application/gzip'),
     ('file.unknown', 'text/plain'),
     ('README', 'text/plain'),
 ])
@@ -41,6 +51,8 @@ def test_get_mimetype(filename, expected):
 @pytest.mark.parametrize('timestamp, expected', [
     (0, 'Thu, 01 Jan 1970 00:00:00 GMT'),
     (946684799, 'Fri, 31 Dec 1999 23:59:59 GMT'),
+    (946684800.9999999, 'Sat, 01 Jan 2000 00:00:00 GMT'),
+    (-0.5, 'Wed, 31 Dec 1969 23:59:59 GMT'),
 ])
 def test_format_ts_utc(timestamp, expected):
     assert format_ts(timestamp) == expected
@@ -65,7 +77,8 @@ def file_client():
     with ExitStack() as streams:
         @app.route('/<filename>', method=['GET', 'POST'])
         def download(filename):
-            data = {'hello.txt': b'hello', 'empty.png': b''}.get(filename, DATA)
+            data = {'hello.txt': b'hello', '.html': b'<p>Hi</p>',
+                    'empty.png': b''}.get(filename, DATA)
             size = None if filename == 'stream.png' else len(data)
             factory = Pipe if filename == 'pipe.png' else BytesIO
             stream = streams.enter_context(factory(data))
@@ -79,6 +92,8 @@ def file_client():
 
 @pytest.mark.parametrize('filename, body, content_type', [
     ('image.png', DATA, 'image/png'),
+    ('.pdf', DATA, 'application/pdf'),
+    ('.html', b'<p>Hi</p>', 'text/html; charset=UTF-8'),
     ('hello.txt', b'hello', 'text/plain; charset=UTF-8'),
 ])
 def test_send_file_get(file_client, filename, body, content_type):
@@ -120,6 +135,26 @@ def test_send_file_head(file_client):
 OLDER = 'Fri, 31 Dec 1999 23:59:59 GMT'
 NEWER = 'Sat, 01 Jan 2000 00:00:01 GMT'
 EPOCH = 'Thu, 01 Jan 1970 00:00:00 GMT'
+
+
+@pytest.mark.parametrize('date', [
+    MODIFIED,
+    'Saturday, 01-Jan-00 00:00:00 GMT',
+    'Sat Jan  1 00:00:00 2000',
+])
+def test_http_dates_independent_of_locale(file_client, monkeypatch, date):
+    # Simulate localized names even on CI hosts with only the C locale.
+    strftime = time.strftime
+
+    def localized(fmt, *args):
+        return strftime(fmt, *args).replace('Sat', 'Sam').replace('Jan', 'Janv')
+
+    monkeypatch.setattr(time, 'strftime', localized)
+    response = file_client.get('/image.png', headers={'If-Modified-Since': date},
+                               status=304)
+    assert response.body == b''
+    assert format_ts(946684800) == MODIFIED
+    assert file_client.get('/image.png').headers['Last-Modified'] == MODIFIED
 
 
 @pytest.mark.parametrize('method, date, status', [

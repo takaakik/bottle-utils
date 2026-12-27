@@ -1,4 +1,8 @@
 Unreleased
+  - Recognize standalone dotted extensions in get_mimetype() and send_file().
+    A bare .html now selects text/html. Extension matching remains case-sensitive.
+  - Generate and validate English HTTP dates independently of LC_TIME.
+    Document conditional requests, byte ranges and stream ownership.
   - send_file() takes ownership of the supplied stream. Like full GETs,
     range responses now close it, including on early termination. HEAD,
     304 and 416 close it immediately. Do not reuse these streams.

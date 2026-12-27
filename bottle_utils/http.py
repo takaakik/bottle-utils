@@ -1,6 +1,6 @@
 """
 .. module:: bottle_utils.http
-   :synopsis: HTTP decorators
+   :synopsis: HTTP headers and streaming responses
 
 .. moduleauthor:: Outernet Inc <hello@outernet.is>
 """
@@ -58,6 +58,12 @@ EXTENSIONS = list(MIME_TYPES.keys())
 DEFAULT_TYPE = MIME_TYPES['txt']
 TIMESTAMP_FMT = '%a, %d %b %Y %H:%M:%S GMT'
 
+# HTTP uses English names regardless of the process LC_TIME setting.
+_WEEKDAYS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday',
+             'Saturday', 'Sunday')
+_MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+           'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
+
 
 def no_cache(func):
     """
@@ -66,7 +72,7 @@ def no_cache(func):
 
     This is useful for responses that contain data that cannot be reused.
 
-    Simply deocrate a handler with it::
+    Simply decorate a handler with it::
 
         @app.get('/foo')
         @no_cache
@@ -83,20 +89,34 @@ def no_cache(func):
 
 def get_mimetype(filename):
     """
-    Guess mime-type based on file's extension.
+    Look up the final extension or a single dotted extension such as
+    ``.pdf``. Matching is case-sensitive. Unknown types use ``DEFAULT_TYPE``.
     """
-    name, ext = os.path.splitext(filename)
+    filename = os.fspath(filename)
+    _, ext = os.path.splitext(filename)
+    if not ext and isinstance(filename, str) and filename.startswith('.'):
+        ext = filename
     return MIME_TYPES.get(ext[1:], DEFAULT_TYPE)
+
+
+def _http_date(utc, style):
+    weekday = _WEEKDAYS[utc.tm_wday]
+    month = _MONTHS[utc.tm_mon - 1]
+    day, year = utc.tm_mday, utc.tm_year
+    clock = f'{utc.tm_hour:02}:{utc.tm_min:02}:{utc.tm_sec:02}'
+    if style == 'rfc850':
+        return f'{weekday}, {day:02}-{month}-{year % 100:02} {clock} GMT'
+    if style == 'asctime':
+        return f'{weekday[:3]} {month} {day:2} {clock} {year:04}'
+    return f'{weekday[:3]}, {day:02} {month} {year:04} {clock} GMT'
 
 
 def format_ts(seconds=None):
     """
-    Given a timestamp in seconds since UNIX epoch, return a string
-    representation suitable for use in HTTP headers according to RFC.
-
-    If ``seconds`` is omitted, the time is asumed to be current time.
+    Format seconds since the Unix epoch as an English IMF-fixdate in GMT.
+    If ``seconds`` is omitted or ``None``, use the current time.
     """
-    return time.strftime(TIMESTAMP_FMT, time.gmtime(seconds))
+    return _http_date(time.gmtime(seconds), 'imf')
 
 
 def iter_read_range(fd, offset, length, chunksize=1024*1024):
@@ -104,13 +124,12 @@ def iter_read_range(fd, offset, length, chunksize=1024*1024):
     Return an iterator that allows reading files in chunks. The ``fd`` should
     be a file-like object that has a ``read()`` method. The ``offset`` value
     sets the start offset of the read. If the ``fd`` object does not support
-    ``seek()``, the file will be simply read up until offset, and the read data
-    discarded.
+    ``seek()``, skip bytes in chunks from the current position. The caller
+    retains ownership of the stream, even when the iterator is closed early.
 
     ``length`` argument specifies the amount of data to read. The read is not
     done in one go, but in chunks. The size of a chunk is specified using
-    ``chunksize``, which must be positive. On non-seekable streams the
-    offset is relative to the current position.
+    ``chunksize``, which must be positive.
     """
     if chunksize <= 0:
         raise ValueError('chunksize must be positive')
@@ -148,9 +167,7 @@ def _parse_http_date(value):
         utc = time.gmtime(seconds)
     except (OverflowError, OSError, ValueError):
         return None
-    if value == time.strftime(TIMESTAMP_FMT, utc) or value == time.asctime(utc):
-        return seconds
-    if value == time.strftime('%A, %d-%b-%y %H:%M:%S GMT', utc):
+    if any(value == _http_date(utc, style) for style in ('imf', 'rfc850', 'asctime')):
         return seconds
     return None
 
@@ -188,46 +205,26 @@ class _RangeBody:
 
 def send_file(content, filename, size=None, timestamp=None):
     """
-    Convert file data into an HTTP response.
+    Return a new Bottle response for a binary stream, such as a generated file.
+    The response takes ownership of the stream. Close the response yourself
+    if you discard it. Change headers on the returned response directly.
 
-    This method is used when the file data does not exist on disk, such as when
-    it is dynamically generated.
+    Use a filename or a dotted extension for ``filename``. It determines
+    Content-Type only. Supply the exact byte count as ``size`` to enable
+    byte ranges for nonempty files. An omitted size disables ranges.
 
-    The response takes ownership of the stream. If it has a ``close()``
-    method, it is closed after streaming or immediately when the response
-    does not need the stream. Close the response if you discard it yourself.
-
-    Because the file does not exist on disk, the basic metadata which is
-    usually read from the file itself must be supplied as arguments. The
-    ``filename`` argument is the supposed filename of the file data. It is only
-    used to set the Content-Type header, and you may safely pass in just the
-    extension with leading period.
-
-    The ``size`` argument is the payload size in bytes. For streaming files,
-    this can be particularly important as the ranges are calculated baed on
-    content length. If ``size`` is omitted, then support for ranges is not
-    advertise and ranges are never returned.
-
-    ``timestamp`` is expected to be in seconds since UNIX epoch, and is used to
-    calculate Last-Modified HTTP headers, as well as handle If-Modified-Since
-    header. If omitted, current time is used, and If-Modified-Since is never
-    checked.
-
-    .. note::
-        The returned response is a completely new response object.
-        Modifying the reponse object in the current request context is not
-        going to affect the object returned by this function. You should modify
-        the object returned by this function instead.
+    Pass the modification time in Unix seconds as ``timestamp`` to enable
+    If-Modified-Since for GET and HEAD. Otherwise Last-Modified uses the
+    current time and the condition is ignored.
 
     Example::
 
-        def some_handler():
-            import StringIO
-            f = StringIO.StringIO('foo')
-            return send_file(f, 'file.txt', 3, 1293281312)
+        from io import BytesIO
+        from bottle_utils.http import send_file
 
-    The code is partly based on ``bottle.static_file``, with the main
-    difference being the use of file-like objects instead of files on disk.
+        def some_handler():
+            data = b'foo'
+            return send_file(BytesIO(data), 'file.txt', size=len(data))
     """
     headers = {}
     ctype = get_mimetype(filename)
