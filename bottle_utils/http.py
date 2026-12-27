@@ -8,6 +8,7 @@
 import os
 import time
 import functools
+from io import UnsupportedOperation as _UnsupportedOperation
 
 from bottle import (HTTPResponse, HTTPError, parse_date, parse_range_header,
                     request, response)
@@ -107,17 +108,24 @@ def iter_read_range(fd, offset, length, chunksize=1024*1024):
 
     ``length`` argument specifies the amount of data to read. The read is not
     done in one go, but in chunks. The size of a chunk is specified using
-    ``chunksize``.
-
-    This function is similar to ``bottle._file_iter_range`` but does not fail
-    on missing ``seek()`` attribute (e.g., ``StringIO`` objects).
+    ``chunksize``, which must be positive. On non-seekable streams the
+    offset is relative to the current position.
     """
-    try:
-        fd.seek(offset)
-    except AttributeError:
-        # this object does not support ``seek()`` so simply discard the first
-        # ``offset - 1`` bytes
-        fd.read(offset - 1)
+    if chunksize <= 0:
+        raise ValueError('chunksize must be positive')
+    seek = getattr(fd, 'seek', None)
+    if seek is not None:
+        try:
+            seek(offset)
+        except _UnsupportedOperation:
+            pass
+        else:
+            offset = 0
+    while offset > 0:
+        chunk = fd.read(min(offset, chunksize))
+        if not chunk:
+            return
+        offset -= len(chunk)
     while length > 0:
         chunk = fd.read(min(length, chunksize))
         if not chunk:

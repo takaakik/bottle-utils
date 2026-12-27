@@ -1,7 +1,7 @@
 import time
 from contextlib import ExitStack
 from email.utils import parsedate_to_datetime
-from io import BytesIO
+from io import BytesIO, UnsupportedOperation
 
 import bottle
 import pytest
@@ -146,3 +146,82 @@ def test_iter_read_range_short_reads():
     with ShortReader(b'abcdef') as stream:
         assert list(iter_read_range(stream, 2, 3)) == [b'c', b'd', b'e']
         assert stream.read() == b'f'
+
+
+class NonSeekable:
+    def __init__(self, stream, max_read=None):
+        self.stream = stream
+        self.close = stream.close
+        self.max_read = max_read
+        self.requests = []
+
+    def read(self, size):
+        self.requests.append(size)
+        if self.max_read is not None:
+            size = min(size, self.max_read)
+        return self.stream.read(size)
+
+
+@pytest.mark.parametrize('offset, length, chunksize', [
+    (0, 3, 2),
+    (1, 1, 1),
+    (3, 2, 2),
+    (5, 1, 1024 * 1024),
+    (6, 1, 2),
+    (7, 1, 2),
+    (2, 0, 1),
+    (4, 9, 2),
+])
+def test_iter_read_range_nonseekable(offset, length, chunksize):
+    with BytesIO(DATA) as source, BytesIO(DATA) as reference:
+        stream = NonSeekable(source)
+        expected = list(iter_read_range(reference, offset, length, chunksize))
+        assert list(iter_read_range(stream, offset, length, chunksize)) == expected
+        assert all(0 < size <= chunksize for size in stream.requests)
+        assert not source.closed
+        assert source.tell() == min(reference.tell(), len(DATA))
+
+
+def test_iter_read_range_unsupported_seek():
+    class Pipe(BytesIO):
+        def seek(self, offset, whence=0):
+            raise UnsupportedOperation('not seekable')
+
+    with Pipe(b'abcdef') as stream:
+        assert list(iter_read_range(stream, 2, 3)) == [b'cde']
+        assert not stream.closed
+
+
+def test_iter_read_range_short_skip_and_read():
+    with BytesIO(b'abcdef') as source:
+        stream = NonSeekable(source, max_read=1)
+        assert list(iter_read_range(stream, 3, 2, chunksize=2)) == [b'd', b'e']
+        assert source.read() == b'f'
+
+
+def test_iter_read_range_eof_during_large_skip():
+    with BytesIO(b'abc') as source:
+        stream = NonSeekable(source)
+        assert list(iter_read_range(stream, 10**12, 1, chunksize=2)) == []
+        # Two reads consume the input, the third reports EOF. Stop there.
+        assert stream.requests == [2, 2, 2]
+
+
+@pytest.mark.parametrize('operation', ['seek', 'read'])
+def test_iter_read_range_io_error(operation):
+    def fail(size):
+        raise OSError('I/O failure')
+
+    with BytesIO(DATA) as source:
+        stream = NonSeekable(source)
+        setattr(stream, operation, fail)
+        with pytest.raises(OSError, match='I/O failure'):
+            list(iter_read_range(stream, 2, 1))
+
+
+@pytest.mark.parametrize('chunksize', [0, -1])
+def test_iter_read_range_invalid_chunksize(chunksize):
+    with BytesIO(DATA) as stream:
+        with pytest.raises(ValueError, match='chunksize'):
+            list(iter_read_range(stream, 2, 1, chunksize))
+        assert stream.tell() == 0

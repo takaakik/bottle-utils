@@ -1,4 +1,7 @@
 Unreleased
+  - Fix iter_read_range() on non-seekable streams. Skip the requested
+    offset in bounded chunks, handling short reads and stopping at EOF.
+    Non-positive chunk sizes now raise ValueError before any I/O.
   - Fix HTTP 500 errors when I18NPlugin.set_locale() changes an existing
     request locale. The current request keeps its translation API.
   - Fix HTTP 500 errors on requests with a query string in I18NPlugin.
