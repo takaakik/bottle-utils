@@ -357,6 +357,7 @@ class TestForm(object):
         }
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_form_integration():
 
     class SomeForm(mod.Form):
@@ -402,6 +403,7 @@ def test_form_integration():
     (mod.StringField(validators=[mod.Required()], messages={'required': 'Missing: {value}'}),
      '', 'Missing: (empty)'),
 ])
+@pytest.mark.usefixtures('bottle_context')
 def test_field_error_without_i18n(field, value, expected):
     class InputForm(mod.Form):
         item = field
@@ -419,6 +421,7 @@ def test_field_error_without_i18n(field, value, expected):
     }
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_form_error_without_i18n():
     class InvalidForm(mod.Form):
         def validate(self):
@@ -436,6 +439,7 @@ def test_form_error_without_i18n():
     }
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_form_translation_per_request(monkeypatch):
     class InputForm(mod.Form):
         item = mod.StringField(validators=[mod.Required()])
@@ -466,6 +470,7 @@ def test_form_translation_per_request(monkeypatch):
 
 
 @pytest.mark.parametrize('checked', [False, True])
+@pytest.mark.usefixtures('bottle_context')
 def test_html_checkboxes(checked):
     class ConsentForm(mod.Form):
         consent = mod.BooleanField(validators=[mod.Required()])
@@ -531,18 +536,7 @@ def test_checkbox_binding(expected, submitted, result):
     assert field.processed_value is result
 
 
-@pytest.fixture
-def untranslated_request():
-    # A preceding WebTest request may have left a translator bound.
-    previous = bottle.request.environ
-    try:
-        bottle.request.bind({})
-        yield
-    finally:
-        bottle.request.bind(previous)
-
-
-def test_field_revalidation_without_rebinding(untranslated_request):
+def test_field_revalidation_without_rebinding(bottle_context):
     limit = mod.InRangeValidator(max_value=2)
     field = mod.IntegerField(name='count', validators=[limit])
     field.bind_value('3')
@@ -555,7 +549,7 @@ def test_field_revalidation_without_rebinding(untranslated_request):
 
 
 @pytest.mark.parametrize('value', [None, '', 0, False])
-def test_rebind_falsy_value(untranslated_request, value):
+def test_rebind_falsy_value(bottle_context, value):
     class InputForm(mod.Form):
         item = mod.FileField(validators=[mod.Required()])
 
@@ -574,7 +568,7 @@ def test_rebind_falsy_value(untranslated_request, value):
     assert form.processed_data == {'item': 'new'}
 
 
-def test_rebind_clears_field_error_immediately(untranslated_request):
+def test_rebind_clears_field_error_immediately(bottle_context):
     field = mod.IntegerField(name='count')
     field.bind_value('bad')
     assert not field.is_valid()
@@ -591,7 +585,7 @@ def test_rebind_clears_field_error_immediately(untranslated_request):
     ('0', '0 is too small'),
     ('2', 'Postprocessing failed'),
 ])
-def test_revalidate_field_stages(untranslated_request, bad, message):
+def test_revalidate_field_stages(bottle_context, bad, message):
     class OrderForm(mod.Form):
         count = mod.IntegerField(validators=[mod.InRangeValidator(1)],
                                  messages={'pre': 'Preprocessing failed',
@@ -649,7 +643,7 @@ def test_revalidate_form_error_and_instance_isolation():
     assert second.error == second.right.error == ''
 
 
-def test_repeat_validation_from_raw_input(untranslated_request):
+def test_repeat_validation_from_raw_input(bottle_context):
     events = []
 
     class CountForm(mod.Form):
@@ -763,6 +757,7 @@ def test_bounded_range_rejects_nan(low, high, value):
     (mod.FloatField(validators=[mod.InRangeValidator(max_value=5, messages={
         'nan': 'Invalid amount: {value}'})]), 'NaN', 'Invalid amount: nan'),
 ])
+@pytest.mark.usefixtures('bottle_context')
 def test_invalid_numeric_input_post(field, value, expected):
     class InputForm(mod.Form):
         item = field
@@ -783,6 +778,7 @@ def test_invalid_numeric_input_post(field, value, expected):
     ('日本', True), ('한국', True), ('😀🚀', True), ('e\u0301', True),
     ('😀', False), ('日本語', False),
 ])
+@pytest.mark.usefixtures('bottle_context')
 def test_decoded_form_text(text, valid):
     class TextForm(mod.Form):
         title = mod.StringField(validators=[mod.LengthValidator(2, 2)])
@@ -805,6 +801,7 @@ def test_decoded_form_text(text, valid):
 @pytest.mark.parametrize('filename, content', [
     ('report.txt', b'abc\x00\xff'), ('empty.txt', b''), ('', b''), (None, None),
 ])
+@pytest.mark.usefixtures('bottle_context')
 def test_multipart_form(filename, content):
     class UploadForm(mod.Form):
         title = mod.StringField(validators=[mod.LengthValidator(5, 5)])
@@ -865,6 +862,7 @@ def test_required_after_parsing():
     assert form.processed_data == {'text': '0'}
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_csrf_form_submission():
     class InputForm(mod.Form):
         name = mod.StringField(validators=[mod.Required()])

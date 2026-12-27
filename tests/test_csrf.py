@@ -193,7 +193,7 @@ def test_csrf_tag(configured):
 # Integration tests
 
 @pytest.fixture
-def form_client():
+def form_client(bottle_context):
     app = bottle.Bottle()
     app.config['csrf.secret'] = 'foo'
 
@@ -235,6 +235,7 @@ def test_csrf_token(form_client, path, expected):
     assert form_client.cookies['_csrf_token'] != token
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_csrf_subdirectory_cookie():
     app = bottle.Bottle()
     app.config.update({'csrf.secret': 'foo', 'csrf.path': '/sub'})
@@ -302,6 +303,7 @@ def csrf_client(path='/', name=CSRF_TOKEN, custom_error=False):
 
 @pytest.mark.parametrize(('path', 'name'), [('/', CSRF_TOKEN), ('/sub', 'custom')])
 @pytest.mark.parametrize('submitted', [None, '', 'invalid'])
+@pytest.mark.usefixtures('bottle_context')
 def test_invalid_form_deletes_cookie(path, name, submitted):
     client = csrf_client(path, name)
     client.set_cookie('unrelated', 'keep')
@@ -316,6 +318,7 @@ def test_invalid_form_deletes_cookie(path, name, submitted):
     assert name in client.cookies
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_custom_forbidden_handler_keeps_deletion():
     client = csrf_client(custom_error=True)
     client.get('/sub/form')
@@ -325,6 +328,7 @@ def test_custom_forbidden_handler_keeps_deletion():
     assert CSRF_TOKEN not in client.cookies
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_missing_or_invalid_signature_does_not_delete_cookie():
     client = csrf_client()
     res = client.post('/sub/submit', {CSRF_TOKEN: 'invalid'}, status=403)
@@ -338,6 +342,7 @@ def test_missing_or_invalid_signature_does_not_delete_cookie():
     assert client.get('/sub/form').text != token
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_stale_tab_deletes_rotated_cookie():
     client = csrf_client()
     first = client.get('/sub/form').text
@@ -353,6 +358,7 @@ def test_stale_tab_deletes_rotated_cookie():
     assert client.get('/sub/form').text != rotated
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_redirect_keeps_rotated_cookie():
     client = csrf_client()
     original = client.get('/sub/form').text
@@ -364,6 +370,7 @@ def test_redirect_keeps_rotated_cookie():
 @pytest.mark.parametrize('stored_type', ['bytes', 'str'])
 @pytest.mark.parametrize('reuse_on_get', [False, True])
 @pytest.mark.parametrize('hardened', [False, True])
+@pytest.mark.usefixtures('bottle_context')
 def test_signed_legacy_cookie(reuse_on_get, stored_type, hardened):
     client = csrf_client()
     token = 'a' * 64
@@ -418,6 +425,7 @@ def test_secret_error_precedes_invalid_expiry(req):
 @pytest.mark.parametrize('secret', [
     'x', b'x', '日本語', b'\xff\x00', ' key ', b' key ', b'\xc2\xa0',
 ])
+@pytest.mark.usefixtures('bottle_context')
 def test_secret_preserved_for_signed_cookie(secret):
     client = csrf_client()
     client.app.config['csrf.secret'] = secret
@@ -468,6 +476,7 @@ def test_invalid_form_token_types(post_request, value):
 
 
 @pytest.mark.parametrize('body', ['custom=%E6%97%A5', 'custom=%FF%C3%28'])
+@pytest.mark.usefixtures('bottle_context')
 def test_non_ascii_form_body(body):
     client = csrf_client('/sub', 'custom')
     client.get('/sub/form')
@@ -478,6 +487,7 @@ def test_non_ascii_form_body(body):
 
 
 @pytest.mark.parametrize('value', ['日', b'\xff', 123, '', b''])
+@pytest.mark.usefixtures('bottle_context')
 def test_invalid_signed_token(value):
     client = csrf_client()
 
@@ -569,6 +579,7 @@ def assert_cookie_options(res, name, path, secure, httponly, samesite,
     ('https', {'csrf.secure': True, 'csrf.samesite': 'None'},
      (True, False, 'none')),
 ])
+@pytest.mark.usefixtures('bottle_context')
 def test_cookie_lifecycle(path, name, scheme, settings, flags):
     client = csrf_client(path, name, custom_error=True)
     client.app.config.update(settings)
@@ -588,6 +599,7 @@ def test_cookie_lifecycle(path, name, scheme, settings, flags):
     assert client.cookies == {'other': other}
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_secure_cookie_over_http():
     client = csrf_client()
     client.app.config['csrf.secure'] = True
@@ -597,6 +609,7 @@ def test_secure_cookie_over_http():
     assert 'Set-Cookie' not in rejected.headers
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_secure_cookie_invalid_signature():
     client = csrf_client()
     client.app.config.update({'csrf.secure': True, 'csrf.httponly': True,
@@ -612,6 +625,7 @@ def test_secure_cookie_invalid_signature():
     assert_cookie_options(renewed, CSRF_TOKEN, '/', True, True, 'lax')
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_cookie_options_from_ini():
     client = csrf_client()
     with TemporaryDirectory() as directory:
@@ -624,6 +638,7 @@ def test_cookie_options_from_ini():
 
 
 @pytest.mark.parametrize('first', ['secure', 'httponly'])
+@pytest.mark.usefixtures('bottle_context')
 def test_cookie_error_order(first):
     client = csrf_client()
     client.app.config.update({

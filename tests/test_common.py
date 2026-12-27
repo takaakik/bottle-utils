@@ -7,12 +7,8 @@ Bottle Utils
 All rights reserved
 """
 
-from unittest import mock
 
 import bottle_utils.common as mod
-
-
-MOD = 'bottle_utils.common.'
 
 
 def test_public_compatibility_names():
@@ -42,19 +38,13 @@ def test_html_escaping():
     assert mod.html_escape('<foo>bar</foo>') == '&lt;foo&gt;bar&lt;/foo&gt;'
 
 
-@mock.patch(MOD + 'request')
-def test_full_url_without_port(request):
-    request.urlparts.scheme = 'http'
-    request.urlparts.hostname = 'foo'
-    request.urlparts.port = None
+def test_full_url_without_port(bottle_context):
+    bottle_context.environ.update({'wsgi.url_scheme': 'http', 'HTTP_HOST': 'foo'})
     assert mod.full_url('/') == 'http://foo/'
 
 
-@mock.patch(MOD + 'request')
-def test_full_url_with_port(request):
-    request.urlparts.scheme = 'https'
-    request.urlparts.hostname = 'foo'
-    request.urlparts.port = 9000
+def test_full_url_with_port(bottle_context):
+    bottle_context.environ.update({'wsgi.url_scheme': 'https', 'HTTP_HOST': 'foo:9000'})
     assert mod.full_url('/bar/baz') == 'https://foo:9000/bar/baz'
 
 

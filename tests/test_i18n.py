@@ -23,7 +23,7 @@ import bottle_utils.i18n as mod
 
 
 @pytest.fixture
-def app(monkeypatch):
+def app(monkeypatch, bottle_context):
     monkeypatch.setattr(bottle.BaseTemplate, 'defaults', {})
     return bottle.Bottle()
 
@@ -446,10 +446,6 @@ def _mount(prefix, application):
 
 @pytest.fixture
 def mounted_client(app, client):
-    environ = bottle.request.environ
-    response = bottle.response.copy(cls=bottle.HTTPResponse)
-    response.body = bottle.response.body
-
     @app.get('/', name='index')
     @app.get('/sub/page')
     @app.get('/links', name='links')
@@ -464,11 +460,7 @@ def mounted_client(app, client):
                     prefixed=str(mod.i18n_path('/sub/page')),
                     similar=str(mod.i18n_path('/submarine')))
 
-    try:
-        yield lambda prefix: webtest.TestApp(_mount(prefix, client.app))
-    finally:
-        bottle.request.bind(environ)
-        response.apply(bottle.response)
+    return lambda prefix: webtest.TestApp(_mount(prefix, client.app))
 
 
 @pytest.mark.parametrize('prefix', ['', '/sub', '/services/shop'])

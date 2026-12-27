@@ -39,11 +39,9 @@ def test_simple_title():
     assert '<title>foo</title>' in s
 
 
-@mock.patch.object(mod.SimpleMetadata, 'simple')
-def test_simple_description(simple):
-    m = mod.SimpleMetadata(description='foo')
-    m.render()
-    simple.assert_called_once_with('description', 'foo')
+def test_simple_description():
+    m = mod.SimpleMetadata(description='A & B')
+    assert m.render() == '<meta name="description" content="A &amp; B">'
 
 
 @mock.patch.object(mod.Metadata, 'meta')

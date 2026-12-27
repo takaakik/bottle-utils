@@ -45,7 +45,7 @@ def app():
 
 
 @pytest.fixture
-def client(app):
+def client(app, bottle_context):
     return TestApp(app)
 
 

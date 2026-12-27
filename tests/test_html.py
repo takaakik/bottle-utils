@@ -10,7 +10,6 @@ All rights reserved
 Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
-from unittest import mock
 import pytest
 
 import urllib.parse as urlparse
@@ -21,9 +20,6 @@ import webtest
 import bottle_utils.common as common
 import bottle_utils.html as mod
 from bottle_utils.meta import Metadata
-
-
-MOD = 'bottle_utils.html.'
 
 
 def assert_attr(s, name, val):
@@ -371,6 +367,7 @@ def test_query_equivalent_keys():
     assert str(mod.del_qparam(qs, 'é')) == ''
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_query_from_bottle_request():
     app = bottle.Bottle()
 
@@ -435,9 +432,8 @@ def test_query_invalid_input_type(qs, error):
 
 
 @pytest.mark.parametrize('qs', [None, ''])
-@mock.patch(MOD + 'request')
-def test_query_helpers_fall_back_to_request(request, qs):
-    request.query_string = 'a=1&b='
+def test_query_helpers_fall_back_to_request(bottle_context, qs):
+    bottle_context.environ['QUERY_STRING'] = 'a=1&b='
     assert str(mod.add_qparam(qs, a=2)) == 'a=1&a=2&b='
     assert str(mod.set_qparam(qs, a=2)) == 'a=2&b='
     assert str(mod.del_qparam(qs, 'a')) == 'b='
@@ -545,12 +541,14 @@ def build_url(rule, params, *, route='target', script_name=''):
     ('?#&=', '%3F%23%26%3D'),
     ('', ''),
 ])
+@pytest.mark.usefixtures('bottle_context')
 def test_quoted_url_query(value, encoded):
     url = build_url('/search', {'q': value})
     assert url == '/search?q=' + encoded
     assert mod.QueryDict(urlparse.urlsplit(url).query)['q'] == value
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_quoted_url_unicode_key():
     assert build_url('/search', {'日本': 'café'}) == (
         '/search?%E6%97%A5%E6%9C%AC=caf%C3%A9')
@@ -565,6 +563,7 @@ def test_quoted_url_unicode_key():
     ('/a/<:int>', {'anon0': 3}, '/a/3'),
     ('/u/<v:upper>', {'v': 'ab é'}, '/u/AB%20%C3%A9'),
 ])
+@pytest.mark.usefixtures('bottle_context')
 def test_quoted_url_routes(rule, params, path):
     assert build_url(rule, params) == path
     assert build_url(rule, dict(params, q='日'), route=rule,
@@ -575,12 +574,14 @@ def test_quoted_url_routes(rule, params, path):
     ('?extra', '/d/a?extra?q=%C3%A9'),
     ('#tag%25', '/d/a#tag%25?q=%25C3%25A9'),
 ])
+@pytest.mark.usefixtures('bottle_context')
 def test_quoted_url_raw_filter_delimiters(suffix, expected):
     # A raw delimiter from the filter already changes the URL structure.
     rule = '/d/<v:raw:' + suffix + '>'
     assert build_url(rule, {'v': 'a', 'q': 'é'}) == expected
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_quoted_url_request_round_trip():
     app = bottle.Bottle()
 
@@ -649,9 +650,8 @@ def test_add_qparam_chaining():
     assert 'd=2' in str(ret)
 
 
-@mock.patch(MOD + 'request')
-def test_add_qparam_default_query_string(request):
-    request.query_string = 'a=1&b=2'
+def test_add_qparam_default_query_string(bottle_context):
+    bottle_context.environ['QUERY_STRING'] = 'a=1&b=2'
     ret = mod.add_qparam(c=3)
     assert 'a=1' in str(ret)
     assert 'b=2' in str(ret)
@@ -681,9 +681,8 @@ def test_set_qparam_multiple():
     assert 'b=3' not in str(ret)
 
 
-@mock.patch(MOD + 'request')
-def test_set_qparam_default(request):
-    request.query_string = 'a=1&b=2'
+def test_set_qparam_default(bottle_context):
+    bottle_context.environ['QUERY_STRING'] = 'a=1&b=2'
     ret = mod.set_qparam(a=2)
     assert 'a=2' in str(ret)
     assert 'b=2' in str(ret)
@@ -704,15 +703,13 @@ def test_del_all():
     assert 'b=2' in str(ret)
 
 
-@mock.patch(MOD + 'request')
-def test_del_qparam_default(request):
-    request.query_string = 'a=1&b=2'
+def test_del_qparam_default(bottle_context):
+    bottle_context.environ['QUERY_STRING'] = 'a=1&b=2'
     ret = mod.del_qparam(None, 'a')
     assert 'a=1' not in str(ret)
     assert 'b=2' in str(ret)
 
 
-@mock.patch(MOD + 'request')
 @pytest.mark.parametrize(('parts', 'expected', 'path', 'with_scheme'), (
     ['http://outernet.is/?query', '//outernet.is', '', False],
     ['http://outernet.is/?query', 'http://outernet.is', '', True],
@@ -731,8 +728,9 @@ def test_del_qparam_default(request):
     ['https://outernet.is:1234/?query', '//outernet.is:1234', '', False],
     ['https://outernet.is:1234/?query', '//outernet.is:1234/path', '/path', False],
 ))
-def test_full_domain(request, parts, expected, path, with_scheme):
-    request.urlparts = urlparse.urlsplit(parts)
+def test_full_domain(bottle_context, parts, expected, path, with_scheme):
+    url = urlparse.urlsplit(parts)
+    bottle_context.environ.update({'wsgi.url_scheme': url.scheme, 'HTTP_HOST': url.netloc})
     ret = mod.full_url(path=path, with_scheme=with_scheme)
     assert ret == expected
 
@@ -783,15 +781,8 @@ def test_perc_range_rounding():
 
 
 @pytest.fixture
-def url_app():
-    environ = bottle.request.environ
-    response = bottle.response.copy(cls=bottle.HTTPResponse)
-    response.body = bottle.response.body
-    try:
-        yield bottle.Bottle()
-    finally:
-        bottle.request.bind(environ)
-        response.apply(bottle.response)
+def url_app(bottle_context):
+    return bottle.Bottle()
 
 
 def test_module_to_qs(url_app):

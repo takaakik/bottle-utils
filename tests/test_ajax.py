@@ -23,8 +23,7 @@ from bottle_utils.http import no_cache
 
 
 @pytest.fixture
-def client(monkeypatch):
-    monkeypatch.setattr(bottle, 'TEMPLATES', {})
+def client(bottle_context):
     app = bottle.Bottle()
 
     @app.get('/ajax_only')
@@ -32,14 +31,7 @@ def client(monkeypatch):
     def ajax_only_handler():
         return 'success'
 
-    environ = bottle.request.environ
-    response = bottle.response.copy(cls=bottle.HTTPResponse)
-    response.body = bottle.response.body
-    try:
-        yield TestApp(app, cookiejar=CookieJar())
-    finally:
-        bottle.request.bind(environ)
-        response.apply(bottle.response)
+    return TestApp(app, cookiejar=CookieJar())
 
 
 @pytest.mark.parametrize('headers', [{}, {'X-Requested-With': 'fetch'}])

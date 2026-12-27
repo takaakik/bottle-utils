@@ -12,6 +12,7 @@ from bottle_utils.http import (format_ts, get_mimetype, iter_read_range,
                                no_cache, send_file)
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_no_cache():
     app = bottle.Bottle()
     app.config['catchall'] = False
@@ -70,7 +71,7 @@ MODIFIED = 'Sat, 01 Jan 2000 00:00:00 GMT'
 
 
 @pytest.fixture
-def file_client():
+def file_client(bottle_context):
     app = bottle.Bottle()
     app.config['catchall'] = False
     app.config['test.timestamp'] = 946684800
@@ -448,6 +449,7 @@ def stream_app(stream, size=len(DATA)):
     ('get', {'If-Modified-Since': MODIFIED}, 304, b''),
     ('get', {'Range': 'bytes=6-'}, 416, None),
 ])
+@pytest.mark.usefixtures('bottle_context')
 def test_send_file_closes_stream(method, headers, status, body):
     with TrackedStream(DATA) as stream:
         client = TestApp(stream_app(stream))
@@ -461,6 +463,7 @@ def test_send_file_closes_stream(method, headers, status, body):
 
 @pytest.mark.parametrize('headers', [{}, {'Range': 'bytes=0-4'}])
 @pytest.mark.parametrize('consume_first', [False, True])
+@pytest.mark.usefixtures('bottle_context')
 def test_send_file_wsgi_early_close(headers, consume_first):
     with TrackedStream(DATA) as stream:
         environ = WSGIRequest.blank('/', headers=headers).environ
@@ -475,6 +478,7 @@ def test_send_file_wsgi_early_close(headers, consume_first):
         assert stream.reads <= 1
 
 
+@pytest.mark.usefixtures('bottle_context')
 def test_send_file_unstarted_range_body_close():
     with TrackedStream(DATA) as stream:
         app = bottle.Bottle()
@@ -493,6 +497,7 @@ def test_send_file_unstarted_range_body_close():
 
 @pytest.mark.parametrize('headers', [{}, {'Range': 'bytes=0-4'}])
 @pytest.mark.parametrize('fail_at', [1, 2])
+@pytest.mark.usefixtures('bottle_context')
 def test_send_file_read_error(headers, fail_at):
     with TrackedStream(DATA, fail_at=fail_at) as stream:
         with pytest.raises(OSError, match='read failed'):
@@ -507,6 +512,7 @@ def test_send_file_read_error(headers, fail_at):
     ('get', {'If-Modified-Since': MODIFIED}, 304),
     ('get', {'Range': 'bytes=6-'}, 416),
 ])
+@pytest.mark.usefixtures('bottle_context')
 def test_send_file_without_close(method, headers, status):
     class Reader:
         def read(self, size):
@@ -528,6 +534,7 @@ def test_send_file_without_close(method, headers, status):
     ('HEAD', None, None),
     ('HEAD', len(DATA), str(len(DATA))),
 ])
+@pytest.mark.usefixtures('bottle_context')
 def test_send_file_wsgi_content_length(method, size, expected):
     data = b'' if size == 0 else DATA
     with TrackedStream(data) as stream:
@@ -562,7 +569,7 @@ def test_iter_read_range_partial_close_leaves_stream_open():
 
 
 @pytest.fixture
-def cache_app():
+def cache_app(bottle_context):
     app = bottle.Bottle()
     app.config['catchall'] = False
     return app
