@@ -1,7 +1,7 @@
 import functools
 from collections.abc import MutableMapping as DictMixin
 
-from bottle import request, abort, template, response
+from bottle import HTTPResponse as _HTTPResponse, request, abort, template, response
 
 from bottle_utils.common import to_bytes
 
@@ -31,7 +31,7 @@ def ajax_only(func):
 
 def roca_view(full, partial, **defaults):
     """
-    Render ``partal`` for XHR requests and ``full`` template otherwise. If
+    Render ``partial`` for XHR requests and ``full`` template otherwise. If
     ``template_func`` keyword argument is found, it is assumed to be a function
     that renders the template, and is used instead of the default one, which is
     ``bottle.template()``.
@@ -39,7 +39,10 @@ def roca_view(full, partial, **defaults):
     .. note::
         To work around issues with Chrome browser (all platforms) when using
         this decorator in conjunction with HTML5 pushState, the decorator
-        always adds a ``Cache-Control: no-store`` header to partial responses.
+        sets ``Cache-Control: no-store`` on XHR responses. This replaces any
+        policy set by the handler or renderer, including on returned or raised
+        ``HTTPResponse`` and ``HTTPError`` objects. Later response replacements
+        or header changes are outside the decorator's control.
 
     Example::
 
@@ -52,25 +55,25 @@ def roca_view(full, partial, **defaults):
     def decorator(func):
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
-            if request.is_xhr:
-                tpl_name = partial
-
-                # This is a workaround for Chrome's unexpected behavior when
-                # using HTML5 push-state and browser's back button, where a
-                # partial is loaded as sole content of the page without any
-                # of the elements that were not returned as part of the
-                # response to the AJAX request.
-                # (see http://stackoverflow.com/a/11393281)
+            xhr = request.is_xhr
+            tpl_name = partial if xhr else full
+            if xhr:
                 response.headers['Cache-Control'] = 'no-store'
-            else:
-                tpl_name = full
-            result = func(*args, **kwargs)
-            if isinstance(result, (dict, DictMixin)):
-                tplvars = defaults.copy()
-                tplvars.update(result)
-                return templ(tpl_name, **tplvars)
-            elif result is None:
-                return templ(tpl_name, defaults)
+            try:
+                result = func(*args, **kwargs)
+                if isinstance(result, (dict, DictMixin)):
+                    tplvars = defaults.copy()
+                    tplvars.update(result)
+                    result = templ(tpl_name, **tplvars)
+                elif result is None:
+                    result = templ(tpl_name, defaults)
+            except _HTTPResponse as exc:
+                if xhr:
+                    exc.headers['Cache-Control'] = 'no-store'
+                raise
+            if xhr:
+                target = result if isinstance(result, _HTTPResponse) else response
+                target.headers['Cache-Control'] = 'no-store'
             return result
         return wrapper
     return decorator

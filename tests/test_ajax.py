@@ -19,6 +19,7 @@ import pytest
 from webtest import TestApp
 
 import bottle_utils.ajax as mod
+from bottle_utils.http import no_cache
 
 
 @pytest.fixture
@@ -31,7 +32,14 @@ def client(monkeypatch):
     def ajax_only_handler():
         return 'success'
 
-    return TestApp(app, cookiejar=CookieJar())
+    environ = bottle.request.environ
+    response = bottle.response.copy(cls=bottle.HTTPResponse)
+    response.body = bottle.response.body
+    try:
+        yield TestApp(app, cookiejar=CookieJar())
+    finally:
+        bottle.request.bind(environ)
+        response.apply(bottle.response)
 
 
 @pytest.mark.parametrize('headers', [{}, {'X-Requested-With': 'fetch'}])
@@ -126,3 +134,101 @@ def test_roca_custom_template_func(template, client):
     assert res.headers['Cache-Control'] == 'no-store'
     render.assert_called_once_with(partial, title='A & B')
     template.assert_not_called()
+
+
+@pytest.mark.parametrize('xhr', [False, True])
+@pytest.mark.parametrize('kind, status', [
+    ('text', 200), ('template', 200), ('return', 201), ('raise', 201),
+    ('error', 409), ('redirect', 303),
+])
+def test_roca_cache_policy(client, xhr, kind, status):
+    policy = 'public, max-age=60'
+
+    @client.app.get('/view')
+    @mod.roca_view('Full {{title}}', 'Partial {{title}}', title='A & B')
+    def view():
+        if kind == 'error':
+            target = bottle.HTTPError(409, 'Conflict detected')
+        elif kind in ('return', 'raise'):
+            target = bottle.HTTPResponse('created', status=201)
+        else:
+            target = bottle.response
+        target.set_header('Cache-Control', policy)
+        target.set_header('X-View', 'kept')
+        target.set_cookie('view', 'saved', path='/')
+        if kind == 'text':
+            return 'plain'
+        if kind == 'template':
+            return None
+        if kind == 'redirect':
+            bottle.redirect('/next?q=1', code=303)
+        if kind == 'return':
+            return target
+        raise target
+
+    result = client.get('/view', xhr=xhr, status=status)
+    assert result.headers['X-View'] == 'kept'
+    assert client.cookies['view'] == 'saved'
+    if kind == 'error':
+        assert 'Conflict detected' in result.text
+    elif kind == 'redirect':
+        assert result.location.endswith('/next?q=1')
+        assert result.body == b''
+    elif kind == 'template':
+        assert result.text == ('Partial' if xhr else 'Full') + ' A &amp; B'
+    else:
+        assert result.text == ('plain' if kind == 'text' else 'created')
+    assert result.headers.getall('Cache-Control') == ['no-store' if xhr else policy]
+
+
+@pytest.mark.parametrize('raised', [False, True])
+def test_roca_template_response(client, raised):
+    target = bottle.HTTPResponse('rendered', status=202)
+
+    def render(name, **values):
+        if raised:
+            raise target
+        return target
+
+    @client.app.get('/render')
+    @mod.roca_view('full', 'partial', template_func=render)
+    def view():
+        return {}
+
+    result = client.get('/render', xhr=True, status=202)
+    assert result.text == 'rendered'
+    assert result.headers['Cache-Control'] == 'no-store'
+
+
+@pytest.mark.parametrize('outer_roca', [True, False])
+def test_roca_no_cache_order(client, outer_roca):
+    view = mod.roca_view('full', 'partial')
+
+    def handler():
+        return bottle.HTTPResponse('ok')
+
+    wrapped = view(no_cache(handler)) if outer_roca else no_cache(view(handler))
+    client.app.get('/order')(wrapped)
+    assert client.get('/order').headers['Cache-Control'] == 'private, no-cache'
+    expected = 'no-store' if outer_roca else 'private, no-cache'
+    assert client.get('/order', xhr=True).headers['Cache-Control'] == expected
+
+
+def test_roca_replacement_error_response(client):
+    error = bottle.HTTPError(403, 'denied')
+
+    @client.app.error(403)
+    def replace(exc):
+        assert exc is error
+        return bottle.HTTPResponse('replacement', status=403,
+                                   headers={'Cache-Control': 'private'})
+
+    @client.app.get('/denied')
+    @mod.roca_view('full', 'partial')
+    def denied():
+        raise error
+
+    result = client.get('/denied', xhr=True, status=403)
+    assert result.text == 'replacement'
+    assert result.headers['Cache-Control'] == 'private'
+    assert error.headers['Cache-Control'] == 'no-store'

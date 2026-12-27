@@ -1,4 +1,7 @@
 Unreleased
+  - Enforce Cache-Control: no-store on XHR responses from roca_view(),
+    including returned and raised HTTP responses. This overrides cache
+    directives set by the handler or renderer.
   - Preserve IPv6 brackets and avoid duplicate ports in common.full_url(),
     html.full_url() and metadata URLs, including the WSGI SERVER_NAME fallback.
   - Percent-encode WSGI paths and mount points in automatic locale redirects.
