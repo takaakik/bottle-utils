@@ -308,6 +308,59 @@ def test_no_i18n_route(client):
     assert 'Set-Cookie' not in res.headers
 
 
+@pytest.mark.parametrize('query', [
+    'empty=&flag',
+    'tag=a&other=1&tag=b',
+    'q=%e6%97%a5%E6%9C%AC',
+    'percent=100%25&literal=%252F&space=a+b%20c',
+])
+def test_original_path_preserves_query(client, query):
+    localized = client.get('/fr/page?' + query, status=200)
+    assert localized.json['path'] == '/fr/page?' + query
+
+    redirect = client.get('/page?' + query, status=302)
+    location = urlsplit(redirect.location)
+    assert location.path == '/fr/page'
+    assert location.query == query
+    assert redirect.follow().json['path'] == localized.json['path']
+
+
+def test_default_locale_redirect_with_query(client):
+    redirect = client.get('/page?flag&q=%25', status=302)
+    assert urlsplit(redirect.location).path == '/en/page'
+    assert redirect.follow().json['path'] == '/en/page?flag&q=%25'
+
+
+def test_no_i18n_query(client, app):
+    @app.get('/raw', no_i18n=True)
+    def raw():
+        return bottle.request.original_path
+
+    res = client.get('/raw?flag&empty=', status=200)
+    assert res.text == '/raw?flag&empty='
+    assert 'Set-Cookie' not in res.headers
+
+
+@pytest.mark.parametrize('original, expected', [
+    (None, '/sub/page'),
+    ('/external/page', '/external/page'),
+])
+@pytest.mark.parametrize('suffix', ['', '?a=1&a=2'])
+def test_original_path_under_script_name(app, translation, original, expected, suffix):
+    # Dispatch directly to Bottle so the middleware does not replace ORIGINAL_PATH.
+    mod.I18NPlugin(app, [('en', 'English')], 'en', 'nonexistent')
+
+    @app.get('/page')
+    def page():
+        return bottle.request.original_path
+
+    environ = {'SCRIPT_NAME': '/sub', 'LOCALE': 'en'}
+    if original is not None:
+        environ['ORIGINAL_PATH'] = original
+    res = webtest.TestApp(app).get('/page' + suffix, extra_environ=environ)
+    assert res.text == expected + suffix
+
+
 @pytest.mark.parametrize('locale', ['en', 'fr'])
 @mock.patch.object(mod, 'template', autospec=True)
 def test_localized_template(template, client, app, locale):

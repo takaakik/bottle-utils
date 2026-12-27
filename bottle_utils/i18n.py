@@ -360,12 +360,11 @@ class I18NPlugin(object):
             ignored = False
 
         def wrapper(*args, **kwargs):
-            request.original_path = request.environ.get('ORIGINAL_PATH',
-                                                        request.fullpath)
+            original_path = request.environ.get('ORIGINAL_PATH', request.fullpath)
             query_string = request.environ.get('QUERY_STRING')
             if query_string:
-                request.original_path = '{0}?{1}'.format(request.original_path,
-                                                         query_string)
+                original_path = '{0}?{1}'.format(original_path, query_string)
+            request.original_path = original_path
             default_locale = request.get_cookie('locale', self.default_locale)
             if not ignored:
                 request.default_locale = default_locale

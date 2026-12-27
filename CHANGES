@@ -1,4 +1,6 @@
 Unreleased
+  - Fix HTTP 500 errors on requests with a query string in I18NPlugin.
+    Preserve the original query string when redirecting to a localized URL.
   - Intentional compatibility change: Flash messages that cannot be encoded
     as UTF-8 now raise a plain ValueError with a fixed message. Update
     handlers that catch only UnicodeEncodeError to catch ValueError.
