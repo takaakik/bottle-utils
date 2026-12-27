@@ -66,18 +66,13 @@ _MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
 
 
 def no_cache(func):
-    """
-    Set Cache-Control to ``private, no-cache`` on the handler's response,
+    """Set Cache-Control to ``private, no-cache`` on the handler's response,
     including a returned or raised ``HTTPResponse``. Private caches must
     revalidate before reuse. Use ``no-store`` to prohibit storage.
     A later replacement response needs its own cache policy.
 
-    Simply decorate a handler with it::
-
-        @app.get('/foo')
-        @no_cache
-        def not_cached():
-            return 'sensitive data'
+    This includes ``HTTPError`` and redirects. Put ``roca_view`` outside
+    this decorator to preserve its XHR-specific ``no-store`` policy.
     """
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
@@ -93,9 +88,10 @@ def no_cache(func):
 
 
 def get_mimetype(filename):
-    """
-    Look up the final extension or a single dotted extension such as
+    """Look up the final extension or a single dotted extension such as
     ``.pdf``. Matching is case-sensitive. Unknown types use ``DEFAULT_TYPE``.
+    A bare ``.html`` selects ``text/html``, but ``dir/.html`` has no
+    extension and falls back to ``text/plain``.
     """
     filename = os.fspath(filename)
     _, ext = os.path.splitext(filename)
@@ -117,16 +113,15 @@ def _http_date(utc, style):
 
 
 def format_ts(seconds=None):
-    """
-    Format seconds since the Unix epoch as an English IMF-fixdate in GMT.
+    """Format seconds since the Unix epoch as an English IMF-fixdate in GMT.
     If ``seconds`` is omitted or ``None``, use the current time.
+    The result is independent of the locale and the legacy ``TIMESTAMP_FMT``.
     """
     return _http_date(time.gmtime(seconds), 'imf')
 
 
 def iter_read_range(fd, offset, length, chunksize=1024*1024):
-    """
-    Return an iterator that allows reading files in chunks. The ``fd`` should
+    """Return an iterator that allows reading files in chunks. The ``fd`` should
     be a file-like object that has a ``read()`` method. The ``offset`` value
     sets the start offset of the read. If the ``fd`` object does not support
     ``seek()``, skip bytes in chunks from the current position. The caller
@@ -135,6 +130,8 @@ def iter_read_range(fd, offset, length, chunksize=1024*1024):
     ``length`` argument specifies the amount of data to read. The read is not
     done in one go, but in chunks. The size of a chunk is specified using
     ``chunksize``, which must be positive.
+    The generator checks this on first iteration, raising ``ValueError``
+    for a nonpositive chunk size. Reading stops early at EOF.
     """
     if chunksize <= 0:
         raise ValueError('chunksize must be positive')
@@ -209,8 +206,7 @@ class _RangeBody:
 
 
 def send_file(content, filename, size=None, timestamp=None):
-    """
-    Return a new Bottle response for a binary stream, such as a generated file.
+    """Return a new Bottle response for a binary stream, such as a generated file.
     The response takes ownership of the stream. If construction fails, the
     caller may still need to close the stream. Close the response yourself
     if you discard it. Change headers on the returned response directly.
@@ -223,14 +219,10 @@ def send_file(content, filename, size=None, timestamp=None):
     If-Modified-Since for GET and HEAD. Otherwise Last-Modified uses the
     current time and the condition is ignored.
 
-    Example::
-
-        from io import BytesIO
-        from bottle_utils.http import send_file
-
-        def some_handler():
-            data = b'foo'
-            return send_file(BytesIO(data), 'file.txt', size=len(data))
+    If-None-Match suppresses the date check. An unchanged representation
+    returns 304 before range selection. HEAD sends no body. For GET without
+    If-Range, serve the first satisfiable byte range (206) or return 416
+    if none is satisfiable. Other range units are ignored.
     """
     headers = {}
     ctype = get_mimetype(filename)

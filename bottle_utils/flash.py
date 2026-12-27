@@ -79,12 +79,14 @@ def get_message():
 
 
 def set_message(msg):
-    """
-    Sign and store a text message using the application's ``flash.secret``.
+    """Sign and store a text message using the application's ``flash.secret``.
     Raise ``KeyError`` for a missing secret and ``TypeError`` for non-string
     messages. Invalid settings, oversized messages and UTF-8 encoding
     failures raise ``ValueError``. Encoding failures use the fixed message
     ``Flash message must be UTF-8 encodable``.
+
+    Return ``None``. The default name allows 2,810 UTF-8 bytes. The last
+    successful save or deletion on the current response takes effect.
     """
     secret = _get_secret()
     if not isinstance(msg, str):
@@ -115,21 +117,12 @@ def set_message(msg):
 
 
 def message_plugin(func):
-    """
-    Add ``request.message`` and ``response.flash()`` to Bottle handlers.
+    """Wrap a Bottle handler with ``request.message`` and ``response.flash()``.
 
-    See `Basic usage`_.
-
-    With ``FLASH_SECRET`` set in the environment::
-
-        import os
-        from bottle import Bottle
-        from bottle_utils.flash import message_plugin
-
-        app = Bottle()
-        app.config['flash.secret'] = os.environ['FLASH_SECRET']
-        app.install(message_plugin)
-
+    Install with ``app.install(message_plugin)`` after configuring
+    ``flash.secret``. Verify the v1 HMAC-SHA256 signature before decoding
+    the message. Invalid and legacy cookies yield empty text and schedule
+    deletion. The signature protects integrity, not confidentiality.
     """
     @functools.wraps(func)
     def wrapper(*args, **kwargs):

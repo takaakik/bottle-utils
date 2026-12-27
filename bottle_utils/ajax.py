@@ -7,19 +7,10 @@ from bottle_utils.common import to_bytes
 
 
 def ajax_only(func):
-    """
-    Return HTTP 400 response for all non-XHR requests.
+    """Call the handler only when Bottle reports ``request.is_xhr``.
 
-    .. warning::
-        AJAX header ('X-Requested-With') can be faked, so don't use this
-        decorator as a security measure of any kind.
-
-    Example::
-
-        @ajax_only
-        def hidden_from_non_xhr():
-            return "Foo!"
-
+    Otherwise abort with HTTP 400. Clients can set ``X-Requested-With``
+    themselves. This check provides neither authentication nor authorization.
     """
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
@@ -30,26 +21,17 @@ def ajax_only(func):
 
 
 def roca_view(full, partial, **defaults):
-    """
-    Render ``partial`` for XHR requests and ``full`` template otherwise. If
-    ``template_func`` keyword argument is found, it is assumed to be a function
-    that renders the template, and is used instead of the default one, which is
-    ``bottle.template()``.
+    """Render ``partial`` for XHR requests and ``full`` otherwise.
 
-    .. note::
-        To work around issues with Chrome browser (all platforms) when using
-        this decorator in conjunction with HTML5 pushState, the decorator
-        sets ``Cache-Control: no-store`` on XHR responses. This replaces any
-        policy set by the handler or renderer, including on returned or raised
-        ``HTTPResponse`` and ``HTTPError`` objects. Later response replacements
-        or header changes are outside the decorator's control.
+    Use ``template_func`` (default ``bottle.template``) as the renderer.
+    A returned ``dict`` or other ``MutableMapping`` overrides the remaining
+    defaults and the merged mapping is passed as keyword arguments. For ``None`` the renderer
+    receives the defaults as its second positional argument. Other results
+    pass through without rendering.
 
-    Example::
-
-        @roca_view('page.html', 'fragment.html')
-        def my_roca_handler():
-            return dict()
-
+    For XHR, replace Cache-Control with ``no-store`` even on returned or
+    raised ``HTTPResponse`` and ``HTTPError`` objects, including redirects.
+    Later response replacements and header changes are outside this decorator.
     """
     templ = defaults.pop('template_func', template)
     def decorator(func):

@@ -14,6 +14,37 @@ tokens to the current session, as recommended in the
 `OWASP CSRF Prevention Cheat Sheet
 <https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html>`_.
 
+A protected form
+----------------
+
+Set ``CSRF_SECRET`` in the environment to a persistent signing key as
+described below. The GET handler prepares a token. The POST handler runs
+only after the decorator verifies the submission.
+
+.. code-block:: python
+
+    import os
+    from bottle import Bottle
+    from bottle_utils.csrf import csrf_token, csrf_tag, csrf_protect
+
+    app = Bottle()
+    secret = os.environ['CSRF_SECRET']
+    app.config['csrf.secret'] = secret
+
+    @app.get('/')
+    @csrf_token
+    def show_form():
+        return '<form method="post">' + csrf_tag() + '<button>Send</button></form>'
+
+    @app.post('/')
+    @csrf_protect
+    def submit():
+        return 'Accepted'
+
+Bottle handles signed cookie serialization and verification. Bottle 0.13
+uses pickle for these cookies. Keep the signing key private and separate
+from other keys. A compromised key can allow unsafe deserialization.
+
 App configuration
 -----------------
 
@@ -171,6 +202,3 @@ Functions and decorators
 
 .. automodule:: bottle_utils.csrf
    :members:
-   :exclude-members: get_conf
-
-

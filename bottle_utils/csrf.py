@@ -16,10 +16,16 @@ ENCODING = 'latin1'
 
 
 def get_conf():
-    """
-    Read CSRF settings from ``bottle.request.app.config``.
+    """Return ``(secret, token_name, path, expires)`` from the current app.
 
-    Raise ``KeyError`` for a missing secret or ``ValueError`` for an invalid one.
+    Keep the original ``csrf.secret`` object. Convert ``csrf.token_name``
+    to text (default ``_csrf_token``) and decode byte paths in ``csrf.path``
+    as Latin-1 (default ``/``). Convert ``csrf.expires`` to integer seconds,
+    using 600 if omitted or if conversion raises ``ValueError``. Other
+    conversion errors such as ``TypeError`` for ``None`` propagate.
+
+    A missing secret raises ``KeyError`` and an invalid one raises
+    ``ValueError``. Cookie flags are checked separately on write or deletion.
     """
     conf = request.app.config
     csrf_secret = conf['csrf.secret']
@@ -48,14 +54,10 @@ def _set_token_cookie(token, secret, token_name, path, expires):
 
 
 def generate_csrf_token():
-    """
-    Generate and set new CSRF token in cookie. The generated token is set to
-    ``request.csrf_token`` attribute for easier access by other functions.
+    """Set a new signed cookie and ``request.csrf_token``. Return ``None``.
 
-    It is generally not necessary to use this function directly.
-
-    ``secrets.token_hex(32)`` encodes 32 random bytes from the operating
-    system as a string of 64 lowercase hexadecimal characters.
+    ``secrets.token_hex(32)`` produces 64 lowercase hexadecimal characters
+    from 32 random bytes. This function does not validate a submission.
     """
     secret, token_name, path, expires = get_conf()
     token = _secrets.token_hex(32)
@@ -70,29 +72,16 @@ def _ascii_token(value):
 
 
 def csrf_token(func):
-    """
-    Prepare a form for a POST handler decorated with :py:func:`~csrf_protect`.
+    """Prepare a form for a POST handler decorated with :py:func:`~csrf_protect`.
 
     Reuse a valid token and refresh the cookie's maximum age, or generate
     a new token. The decorator sets the cookie and a ``Cache-Control`` header
     on the current response. Returning a separate ``bottle.HTTPResponse``
     can discard both.
 
-    Pass ``request.csrf_token`` to the template::
-
-        @app.get('/')
-        @bottle.view('myform')
-        @csrf_token
-        def put_token_in_form():
-            return dict(token=request.csrf_token)
-
-    Use :py:func:`~csrf_tag` or name the hidden field according to
-    ``csrf.token_name``. The default field name is ``_csrf_token``::
-
-        <form method="POST">
-            <input type="hidden" name="_csrf_token" value="{{ token }}">
-            ....
-        </form>
+    Use :func:`csrf_tag` or pass ``request.csrf_token`` to a hidden field
+    named by ``csrf.token_name`` (default ``_csrf_token``). Protect the
+    submission separately with :func:`csrf_protect`.
     """
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
@@ -110,8 +99,7 @@ def csrf_token(func):
 
 
 def csrf_protect(func):
-    """
-    Check the submitted form token against the signed cookie issued by
+    """Check the submitted form token against the signed cookie issued by
     :py:func:`~csrf_token`. Failed checks raise HTTP 403 before the handler runs.
 
     After validation succeeds, the decorator generates a new token and
@@ -120,16 +108,10 @@ def csrf_protect(func):
     Calling ``bottle.abort()`` or returning a separate ``bottle.HTTPResponse``
     can discard it.
 
-    For example, redirect after a successful submission::
-
-        @app.post('/')
-        @bottle.view('myform')
-        @csrf_protect
-        def protected_post_handler():
-            if successful:
-                redirect('/someplace')
-            return dict(errors="There were some errors")
-
+    A missing or falsy cookie value after signature verification results
+    in 403 without deletion. Otherwise a missing, invalid or mismatched
+    form token schedules deletion on the 403 response. Only the comparison
+    of nonempty ASCII tokens uses ``hmac.compare_digest()``.
     """
     @functools.wraps(func)
     def wrapper(*args, **kwargs):

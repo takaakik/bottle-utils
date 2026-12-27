@@ -18,16 +18,38 @@ Before upgrading, generate a separate secret for your application once,
 for example with ``secrets.token_hex(32)``. Keep it out of source control
 and use a different key for CSRF and other purposes. Supply the same Flash
 key to all workers and keep it across restarts. Generating a new key at
-startup invalidates pending messages. Configure ``flash.secret`` before installing
-:py:func:`~bottle_utils.flash.message_plugin` on your application::
+startup invalidates pending messages. Set ``FLASH_SECRET`` in the environment
+before running this local example. This JSON endpoint demonstrates Flash only.
+Protect state-changing routes separately. The decorators in :doc:`csrf`
+read form fields and do not extract tokens from JSON bodies.
+
+.. code-block:: python
 
     import os
-    import bottle
+    from bottle import Bottle, abort, request, response, redirect, template
     from bottle_utils.flash import message_plugin
 
-    app = bottle.default_app()
+    app = Bottle()
     app.config['flash.secret'] = os.environ['FLASH_SECRET']
     app.install(message_plugin)
+
+    @app.post('/save')
+    def save():
+        data = request.json
+        if not isinstance(data, dict) or not isinstance(data.get('message'), str):
+            abort(400)
+        message = data['message']
+        try:
+            if len(message) > 2810 or len(message.encode('utf-8')) > 2810:
+                abort(413)
+        except UnicodeEncodeError:
+            abort(400)
+        response.flash(message)
+        redirect('/result')
+
+    @app.get('/result')
+    def result():
+        return template('<p>{{ message }}</p>', message=request.message)
 
 The plugin checks the key before handling each request. A missing key raises
 ``KeyError``. A blank key or a value other than bytes or UTF-8 encodable text
@@ -35,17 +57,10 @@ raises ``ValueError``. The old ``flash.SECRET`` constant has been removed.
 Upgrade all workers together. Pending messages in old cookies are discarded
 without deserialization.
 
-The plugin makes ``bottle.request.message`` and ``bottle.response.flash()``
-available to request handlers. To set a message, use
-``response.flash()``::
-
-    response.flash('This is my message')
-
-To show the message in the interface, make the ``request.message`` object
-available as ``message`` in your template. Use SimpleTemplate's normal
-escaped output for HTML text::
-
-    <p class="flash">{{ message }}</p>
+POST a JSON object such as ``{"message": "Saved"}`` to ``/save`` and
+follow the redirect. The example checks the default cookie's 2,810-byte
+limit before saving.
+The result page uses SimpleTemplate's escaped output for HTML text.
 
 Flash treats messages as plain text. A valid signature does not make text
 safe to render as HTML. Avoid raw output (``{{!message}}``) and escape the
@@ -104,8 +119,11 @@ How it works
 ------------
 
 Flash accepts only ``str`` messages. It encodes the UTF-8 text with URL-safe
-Base64 and signs the cookie with HMAC-SHA256. Signing does not encrypt the
-message. Keep sensitive information out of Flash cookies.
+Base64 without padding. The cookie contains ``v1.<payload>.<signature>``.
+HMAC-SHA256 covers the purpose, version, cookie name and encoded payload.
+Flash checks the signature with ``hmac.compare_digest()`` before decoding
+canonical URL-safe Base64 and strict UTF-8. Signing protects integrity.
+Users can read the message, so keep sensitive information out of cookies.
 
 With the default cookie name (``_flash``), a message can contain up to
 2,810 UTF-8 bytes. Multibyte characters reduce the number of characters
@@ -145,6 +163,8 @@ The plugin verifies the cookie before the handler runs. Invalid cookies
 produce an empty message and are scheduled for deletion. For valid cookies,
 evaluating the :py:class:`~bottle_utils.lazy.Lazy` object schedules deletion.
 Even looking up ``request.message`` can trigger evaluation in Bottle.
+Do not rely on deletion being deferred until string conversion.
+The timing of lazy evaluation is under review for Phase 4G.
 
 Within one response, the last successful Flash cookie operation takes
 effect. Read the current message before calling ``response.flash()`` to

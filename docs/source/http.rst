@@ -2,19 +2,27 @@ HTTP helpers (``bottle_utils.http``)
 ====================================
 
 Use :func:`~bottle_utils.http.send_file` to serve a binary stream without
-writing a temporary file. For example, this route serves generated text::
+writing a temporary file. This example uses a fixed modification time for
+a static report.
+
+.. code-block:: python
 
     from io import BytesIO
-
     from bottle import Bottle
-    from bottle_utils.http import send_file
+    from bottle_utils.http import no_cache, send_file
 
     app = Bottle()
 
     @app.get('/report')
+    @no_cache
     def report():
         data = 'Résumé'.encode('utf-8')
-        return send_file(BytesIO(data), 'report.txt', size=len(data))
+        stream = BytesIO(data)
+        try:
+            return send_file(stream, 'report.txt', size=len(data), timestamp=0)
+        except Exception:
+            stream.close()
+            raise
 
 Content type and size
 ---------------------
@@ -39,6 +47,8 @@ Conditional requests and byte ranges
 -------------------------------------
 
 HTTP dates use English names and GMT regardless of the application locale.
+``format_ts()`` uses IMF-fixdate. The legacy ``TIMESTAMP_FMT`` constant
+remains available but changing it does not affect formatting.
 With an explicit modification timestamp (including zero), GET and HEAD
 compare If-Modified-Since at whole-second precision. An unchanged file
 returns 304 without a body before range processing. Omit the timestamp to
@@ -79,6 +89,9 @@ The decorator acts when the handler returns or raises. A custom error
 handler or middleware that later replaces the response must set the cache
 policy on the new response.
 
+Put ``roca_view`` outside ``no_cache`` for XHR-specific ``no-store``.
+In the reverse order, ``no_cache`` overwrites that policy (see :doc:`ajax`).
+
 Stream ownership
 ----------------
 
@@ -98,6 +111,22 @@ it to Bottle, call ``response.close()`` yourself.
 When you call :func:`~bottle_utils.http.iter_read_range` directly, you
 remain responsible for closing the stream. Offsets are absolute on seekable
 streams. Otherwise the iterator skips bytes from the current position.
+
+The generator checks ``chunksize`` when iteration starts. For example,
+a stream with only a read method can supply a range without seeking:
+
+.. code-block:: python
+
+    from io import BytesIO
+    from bottle_utils.http import iter_read_range
+
+    class Reader:
+        def __init__(self, source):
+            self.read = source.read
+
+    with BytesIO(b'abcdef') as source:
+        assert b''.join(iter_read_range(Reader(source), 2, 3)) == b'cde'
+        assert not source.closed
 
 Module contents
 ---------------
