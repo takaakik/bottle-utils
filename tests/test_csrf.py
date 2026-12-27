@@ -21,159 +21,147 @@ import pytest
 from webtest import TestApp
 from webtest.forms import Hidden
 
+from bottle_utils import csrf
 from bottle_utils.csrf import *
 
-MOD = 'bottle_utils.csrf.'
-MOCK_CONF = ('foo', 'bar', '/foo/bar', 200)
+
+@pytest.fixture
+def req(monkeypatch):
+    app = bottle.Bottle()
+    req = bottle.BaseRequest({'bottle.app': app})
+    monkeypatch.setattr(csrf, 'request', req)
+    monkeypatch.setattr(csrf, 'response', bottle.BaseResponse())
+    return req
 
 
-@mock.patch(MOD + 'request')
-def test_getting_config(request):
-    request.app.config = {
+@pytest.fixture
+def configured(req):
+    req.app.config.update({
         'csrf.secret': 'foo',
         'csrf.token_name': 'bar',
         'csrf.path': '/foo/bar',
-        'csrf.expires': '200'
-    }
-    secret, name, path, expires = get_conf()
-    assert secret == 'foo'
-    assert name == 'bar'
-    assert path == '/foo/bar'
-    assert expires == 200
+        'csrf.expires': '200',
+    })
+    return req
 
 
-@mock.patch(MOD + 'request')
-def test_getting_defaults(request):
-    request.app.config = {'csrf.secret': 'foo'}
-    secret, name, path, expires = get_conf()
-    assert secret == 'foo'
-    assert name == '_csrf_token'
-    assert path == '/'
-    assert expires == 600
+def test_getting_config(configured):
+    assert get_conf() == ('foo', 'bar', '/foo/bar', 200)
 
 
-@mock.patch(MOD + 'request')
-def test_getting_config_fails_with_no_secret(request):
-    request.app.config = {}
-    try:
-        secret, name, path, expires = get_conf()
-    except KeyError:
-        assert True
-        return
-    assert False, "KeyError was not raised"
+def test_getting_defaults(req):
+    req.app.config['csrf.secret'] = 'foo'
+    assert get_conf() == ('foo', '_csrf_token', '/', 600)
 
 
-@mock.patch(MOD + 'request')
-def test_expires_defaults_if_non_numeric(request):
-    request.app.config = {
-        'csrf.secret': 'foo',
-        'csrf.expires': 'abc'
-    }
-    _, _, _, expires = get_conf()
-    assert expires == 600
+def test_getting_config_fails_with_no_secret(req):
+    with pytest.raises(KeyError) as exc:
+        get_conf()
+    assert exc.value.args == ('csrf.secret',)
 
 
-@mock.patch(MOD + 'get_conf')
-@mock.patch(MOD + '_secrets.token_hex')
-@mock.patch(MOD + 'response')
-@mock.patch(MOD + 'request')
-def test_generate_token(request, response, token_hex, get_conf):
-    get_conf.return_value = MOCK_CONF
-    token_hex.return_value = 'abc'
-    generate_csrf_token()
+def test_expires_defaults_if_non_numeric(req):
+    req.app.config.update({'csrf.secret': 'foo', 'csrf.expires': 'abc'})
+    assert get_conf()[3] == 600
+
+
+def set_signed_cookie(res, name, value, secret, path):
+    if isinstance(value, str):
+        res.set_cookie(name, value, secret=secret, path=path)
+    else:
+        with pytest.warns(DeprecationWarning,
+                          match='Pickling of arbitrary objects into cookies is deprecated'):
+            res.set_cookie(name, value, secret=secret, path=path)
+
+
+def seed_token(req, value):
+    res = bottle.BaseResponse()
+    set_signed_cookie(res, 'bar', value, 'foo', '/foo/bar')
+    cookie = SimpleCookie(dict(res.headerlist)['Set-Cookie'])['bar']
+    req.environ['HTTP_COOKIE'] = cookie.OutputString(attrs=[])
+
+
+def saved_token():
+    header = dict(csrf.response.headerlist)['Set-Cookie']
+    cookie = SimpleCookie(header)['bar']
+    assert cookie['path'] == '/foo/bar'
+    assert cookie['max-age'] == '200'
+    req = bottle.BaseRequest({'HTTP_COOKIE': cookie.OutputString(attrs=[])})
+    return req.get_cookie('bar', secret='foo')
+
+
+@mock.patch.object(csrf._secrets, 'token_hex', autospec=True, return_value='a' * 64)
+def test_generate_token(token_hex, configured):
+    res = csrf.response
+    with mock.patch.object(res, 'set_cookie', wraps=res.set_cookie) as save:
+        generate_csrf_token()
     token_hex.assert_called_once_with(32)
-    response.set_cookie.assert_called_once_with('bar', 'abc',
-                                                path='/foo/bar',
-                                                secret='foo', max_age=200)
-    assert request.csrf_token == 'abc'
+    save.assert_called_once_with('bar', 'a' * 64, path='/foo/bar',
+                                 secret='foo', max_age=200)
+    assert configured.csrf_token == saved_token() == 'a' * 64
 
 
-@mock.patch(MOD + 'get_conf', return_value=MOCK_CONF)
-@mock.patch(MOD + 'response')
-@mock.patch(MOD + 'request')
-def test_generated_token_format(request, response, get_conf):
+def test_generated_token_format(configured):
     generate_csrf_token()
-    token = request.csrf_token
+    token = configured.csrf_token
     assert isinstance(token, str)
     assert re.fullmatch(r'[0-9a-f]{64}', token)
-    assert response.set_cookie.call_args.args[1] == token
+    assert saved_token() == token
 
 
-@mock.patch(MOD + 'get_conf')
-@mock.patch(MOD + 'generate_csrf_token')
-@mock.patch(MOD + 'response')
-@mock.patch(MOD + 'request')
-def test_new_csrf_token(request, response, generate_csrf_token, get_conf):
-    get_conf.return_value = ('foo', 'bar', '/foo/bar', 200)
-    request.get_cookie.return_value = None
-    handler = mock.Mock()
-    handler.__name__ = 'foo'
-    handler = csrf_token(handler)
-    handler()
-    assert generate_csrf_token.called
+@pytest.fixture
+def generate():
+    with mock.patch.object(csrf, 'generate_csrf_token', wraps=generate_csrf_token) as spy:
+        yield spy
 
 
-@mock.patch(MOD + 'get_conf')
-@mock.patch(MOD + 'generate_csrf_token')
-@mock.patch(MOD + 'response')
-@mock.patch(MOD + 'request')
-def test_old_csrf_token(request, response, generate_csrf_token, get_conf):
-    get_conf.return_value = MOCK_CONF
-    request.get_cookie.return_value = b'abc'
-    handler = mock.Mock()
-    handler.__name__ = 'foo'
-    handler = csrf_token(handler)
-    handler()
-    assert not generate_csrf_token.called
-    assert request.csrf_token == 'abc'
-    response.set_cookie.assert_called_once_with(mock.ANY, 'abc',
-                                                path=mock.ANY,
-                                                secret=mock.ANY,
-                                                max_age=mock.ANY)
+def test_new_csrf_token(configured, generate):
+    token = csrf_token(lambda: configured.csrf_token)()
+    generate.assert_called_once_with()
+    assert token == saved_token()
 
-@mock.patch(MOD + 'get_conf')
-@mock.patch(MOD + 'generate_csrf_token')
-@mock.patch(MOD + 'response')
-@mock.patch(MOD + 'request')
-def test_cache_header(request, response, generate_csrf_token, get_conf):
-    get_conf.return_value = MOCK_CONF
-    response.headers = {}
-    handler = mock.Mock()
-    handler.__name__ = 'foo'
-    handler = csrf_token(handler)
-    handler()
-    assert 'Cache-Control' in response.headers
-    assert response.headers['Cache-Control'] == (
+
+def test_old_csrf_token(configured, generate):
+    seed_token(configured, b'abc')
+    res = csrf.response
+    with mock.patch.object(res, 'set_cookie', wraps=res.set_cookie) as save:
+        assert csrf_token(lambda: configured.csrf_token)() == 'abc'
+    generate.assert_not_called()
+    save.assert_called_once_with('bar', 'abc', path='/foo/bar', secret='foo', max_age=200)
+    assert saved_token() == 'abc'
+
+
+def test_cache_header(configured):
+    assert csrf_token(lambda: 'ok')() == 'ok'
+    assert csrf.response.headers['Cache-Control'] == (
         'no-cache, max-age=0, must-revalidate, no-store')
 
 
-@mock.patch(MOD + 'get_conf')
-@mock.patch(MOD + 'request')
-@mock.patch(MOD + 'abort')
-def test_protect_no_token(abort, request, get_conf):
-    get_conf.return_value = MOCK_CONF
-    request.get_cookie.return_value = None
-    abort.side_effect = bottle.HTTPResponse
-    handler = mock.Mock()
-    handler.__name__ = 'foo'
-    handler = csrf_protect(handler)
-    try:
-        handler()
-        assert False, 'Should have raised HTTPResponse'
-    except bottle.HTTPResponse:
-        pass
-    abort.assert_called_once_with(403, mock.ANY)
+@pytest.fixture
+def post_request(configured):
+    configured.environ['REQUEST_METHOD'] = 'POST'
+    return configured
+
+
+def test_protect_no_token(post_request):
+    handler = mock.create_autospec(lambda: None)
+    with mock.patch.object(csrf, 'abort', wraps=bottle.abort) as abort:
+        with pytest.raises(bottle.HTTPError) as exc:
+            csrf_protect(handler)()
+    message = 'The form you submitted is invalid or has expired'
+    abort.assert_called_once_with(403, message)
+    handler.assert_not_called()
+    assert exc.value.status_code == 403
+    assert exc.value.body == message
+    assert 'Set-Cookie' not in dict(exc.value.headerlist)
 
 
 @pytest.mark.parametrize('submitted', [None, b'abd'], ids=['missing', 'mismatch'])
-@mock.patch(MOD + 'get_conf')
-@mock.patch(MOD + 'request')
-def test_protect_invalid_form_token(request, get_conf, submitted):
-    get_conf.return_value = MOCK_CONF
-    request.get_cookie.return_value = b'abc'
-    request.forms.get.return_value = submitted
-    handler = mock.Mock()
-    handler.__name__ = 'foo'
+def test_protect_invalid_form_token(post_request, submitted):
+    seed_token(post_request, b'abc')
+    if submitted is not None:
+        post_request.forms['bar'] = submitted
+    handler = mock.create_autospec(lambda: None)
     with pytest.raises(bottle.HTTPError) as exc:
         csrf_protect(handler)()
     handler.assert_not_called()
@@ -182,26 +170,20 @@ def test_protect_invalid_form_token(request, get_conf, submitted):
     assert_deleted_cookie(exc.value.headerlist, 'bar', '/foo/bar')
 
 
-@mock.patch(MOD + 'get_conf')
-@mock.patch(MOD + 'generate_csrf_token')
-@mock.patch(MOD + 'request')
-def test_protect_good_token(request, generate_csrf_token, get_conf):
-    get_conf.return_value = MOCK_CONF
-    request.get_cookie.return_value = b'abc'
-    request.forms.get.return_value = b'abc'
-    func = mock.Mock()
-    func.__name__ = 'foo'
-    handler = csrf_protect(func)
-    handler()
-    assert generate_csrf_token.called
-    assert func.called
+def test_protect_good_token(post_request, generate):
+    seed_token(post_request, b'abc')
+    post_request.forms['bar'] = b'abc'
+    handler = mock.create_autospec(lambda: None,
+                                   side_effect=lambda: post_request.csrf_token)
+    token = csrf_protect(handler)()
+    generate.assert_called_once_with()
+    handler.assert_called_once_with()
+    assert token == saved_token()
+    assert token != 'abc'
 
 
-@mock.patch(MOD + 'get_conf')
-@mock.patch(MOD + 'request')
-def test_csrf_tag(request, get_conf):
-    get_conf.return_value = MOCK_CONF
-    request.csrf_token = 'abc'
+def test_csrf_tag(configured):
+    configured.csrf_token = 'abc'
     s = csrf_tag()
     assert s.startswith('<input') and s.endswith('>')
     assert 'value="abc"' in s
@@ -388,13 +370,8 @@ def test_signed_legacy_cookie(reuse_on_get, stored_type, hardened):
 
     @client.app.get('/legacy')
     def legacy():
-        if stored_type == 'bytes':
-            with pytest.warns(DeprecationWarning,
-                              match='Pickling of arbitrary objects into cookies is deprecated'):
-                response.set_cookie(CSRF_TOKEN, token.encode('ascii'),
-                                    secret='test-secret', path='/')
-        else:
-            response.set_cookie(CSRF_TOKEN, token, secret='test-secret', path='/')
+        value = token.encode('ascii') if stored_type == 'bytes' else token
+        set_signed_cookie(response, CSRF_TOKEN, value, 'test-secret', '/')
         return 'ok'
 
     @client.app.get('/type')
@@ -424,18 +401,16 @@ def test_signed_legacy_cookie(reuse_on_get, stored_type, hardened):
     None, '', b'', ' ', '\t\n', '　', b' \t', 0, 1, -1, 1.5, False, True,
     [], {}, bytearray(b'private'), 'private\ud800',
 ])
-@mock.patch(MOD + 'request')
-def test_invalid_secret(request, secret):
-    request.app.config = {'csrf.secret': secret}
+def test_invalid_secret(req, secret):
+    req.app.config['csrf.secret'] = secret
     with pytest.raises(ValueError) as exc:
         get_conf()
     reason = 'UTF-8 encodable' if secret == 'private\ud800' else 'a non-blank str or bytes'
     assert str(exc.value) == f'csrf.secret must be {reason}'
 
 
-@mock.patch(MOD + 'request')
-def test_secret_error_precedes_invalid_expiry(request):
-    request.app.config = {'csrf.secret': None, 'csrf.expires': None}
+def test_secret_error_precedes_invalid_expiry(req):
+    req.app.config.update({'csrf.secret': None, 'csrf.expires': None})
     with pytest.raises(ValueError, match='csrf.secret'):
         get_conf()
 
@@ -462,12 +437,9 @@ def test_secret_preserved_for_signed_cookie(secret):
 
 @pytest.mark.parametrize('stored', ['abc', b'abc'])
 @pytest.mark.parametrize('submitted', ['abc', b'abc', 'abd', b'abd'])
-@mock.patch(MOD + 'generate_csrf_token')
-@mock.patch(MOD + 'get_conf', return_value=MOCK_CONF)
-@mock.patch(MOD + 'request')
-def test_compare_ascii_tokens(request, get_conf, generate, stored, submitted):
-    request.get_cookie.return_value = stored
-    request.forms.get.return_value = submitted
+def test_compare_ascii_tokens(generate, post_request, stored, submitted):
+    seed_token(post_request, stored)
+    post_request.forms['bar'] = submitted
     handler = csrf_protect(lambda: 'ok')
     text = submitted.decode('ascii') if isinstance(submitted, bytes) else submitted
     with mock.patch('hmac.compare_digest', wraps=hmac.compare_digest) as compare:
@@ -486,11 +458,9 @@ def test_compare_ascii_tokens(request, get_conf, generate, stored, submitted):
     None, '', b'', '日', '🍣', '\udcff', b'\xff', b'\xc3\x28', 123, [], {},
     bytearray(b'abc'), object(),
 ])
-@mock.patch(MOD + 'get_conf', return_value=MOCK_CONF)
-@mock.patch(MOD + 'request')
-def test_invalid_form_token_types(request, get_conf, value):
-    request.get_cookie.return_value = 'abc'
-    request.forms.get.return_value = value
+def test_invalid_form_token_types(post_request, value):
+    seed_token(post_request, 'abc')
+    post_request.forms['bar'] = value
     with pytest.raises(bottle.HTTPError) as exc:
         csrf_protect(lambda: 'ok')()
     assert exc.value.status_code == 403
@@ -513,12 +483,7 @@ def test_invalid_signed_token(value):
 
     @client.app.get('/seed')
     def seed():
-        if isinstance(value, str):
-            response.set_cookie(CSRF_TOKEN, value, secret='test-secret', path='/')
-        else:
-            with pytest.warns(DeprecationWarning,
-                              match='Pickling of arbitrary objects into cookies is deprecated'):
-                response.set_cookie(CSRF_TOKEN, value, secret='test-secret', path='/')
+        set_signed_cookie(response, CSRF_TOKEN, value, 'test-secret', '/')
         return 'ok'
 
     client.get('/seed')
@@ -539,13 +504,17 @@ def test_invalid_signed_token(value):
     ('yes', True), ('no', False), ('on', True), ('off', False),
     ('1', True), ('0', False), (' TRUE ', True), (' False ', False),
 ])
-@mock.patch(MOD + 'request')
-@mock.patch(MOD + 'response')
-def test_cookie_bool_options(response, request, name, value, enabled):
-    request.app.config = {'csrf.secret': 'test', 'csrf.' + name: value,
-                          'csrf.samesite': None}
-    generate_csrf_token()
-    kwargs = response.set_cookie.call_args.kwargs
+def test_cookie_bool_options(req, name, value, enabled):
+    req.app.config.update({'csrf.secret': 'test', 'csrf.' + name: value,
+                           'csrf.samesite': None})
+    res = csrf.response
+    with mock.patch.object(res, 'set_cookie', wraps=res.set_cookie) as save:
+        generate_csrf_token()
+    save.assert_called_once()
+    kwargs = save.call_args.kwargs
+    cookie = SimpleCookie(dict(res.headerlist)['Set-Cookie'])[CSRF_TOKEN]
+    assert bool(cookie[name]) is enabled
+    assert not cookie['samesite']
     assert 'samesite' not in kwargs
     if enabled:
         assert kwargs[name] is True
@@ -555,9 +524,8 @@ def test_cookie_bool_options(response, request, name, value, enabled):
 
 @pytest.mark.parametrize('key', ['csrf.secure', 'csrf.httponly', 'csrf.samesite'])
 @pytest.mark.parametrize('value', [0, 1, '', ' ', 'invalid', b'true', [], {}])
-@mock.patch(MOD + 'request')
-def test_invalid_cookie_settings(request, key, value):
-    request.app.config = {'csrf.secret': 'test', key: value}
+def test_invalid_cookie_settings(req, key, value):
+    req.app.config.update({'csrf.secret': 'test', key: value})
     assert get_conf() == ('test', CSRF_TOKEN, '/', 600)
     with pytest.raises(ValueError, match=key):
         generate_csrf_token()
@@ -569,9 +537,8 @@ def test_invalid_cookie_settings(request, key, value):
     {'csrf.samesite': 'None'},
     {'csrf.samesite': ' none ', 'csrf.secure': 'false'},
 ])
-@mock.patch(MOD + 'request')
-def test_invalid_cookie_combinations(request, settings):
-    request.app.config = {'csrf.secret': 'test', **settings}
+def test_invalid_cookie_combinations(req, settings):
+    req.app.config.update({'csrf.secret': 'test', **settings})
     with pytest.raises(ValueError):
         generate_csrf_token()
 
