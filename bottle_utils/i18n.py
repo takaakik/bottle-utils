@@ -15,6 +15,7 @@ from .html import quoted_url
 from .common import to_unicode
 
 
+_MOUNT_KEY = 'bottle_utils.i18n.mount'
 CONTEXT_SEPARATOR = '\x04'
 
 
@@ -146,13 +147,23 @@ def i18n_path(path=None, locale=None):
     obtain the full path for current request.
 
     If ``locale`` argument is omitted, current locale is used.
+
+    When the middleware runs inside a WSGI mount, the locale follows the
+    mount point. Explicit paths may include the mount prefix or start at
+    the application root. Only complete path segments match the prefix.
     """
     path = path or full_path()
     locale = locale or request.locale
     if not locale:
         # This is a bit unexpected, but it obviously can happen
         return path
-    return '/{}{}'.format(locale, path)
+    mount = request.environ.get(_MOUNT_KEY, '')
+    if mount:
+        if path == mount or path.startswith(mount + '?'):
+            path = '/' + path[len(mount):]
+        elif path.startswith(mount + '/'):
+            path = path[len(mount):]
+    return '{}/{}{}'.format(mount, locale, path)
 
 
 @lazy
@@ -342,9 +353,11 @@ class I18NPlugin(object):
                              'plugin installation.'))
 
     def __call__(self, e, h):
+        # A downstream dispatcher may extend SCRIPT_NAME after locale matching.
+        e[_MOUNT_KEY] = e.get('SCRIPT_NAME', '').rstrip('/')
         path = e['PATH_INFO']
         e['LOCALE'] = locale = self.match_locale(path)
-        e['ORIGINAL_PATH'] = path
+        e['ORIGINAL_PATH'] = path or '/'
         if locale:
             e['PATH_INFO'] = self.strip_prefix(path, locale)
         return self.app(e, h)
@@ -372,9 +385,9 @@ class I18NPlugin(object):
                 if locale:
                     response.set_cookie('locale', locale, path='/')
                 if locale not in self.locales:
-                    # If no locale had been specified, redirect to default one
-                    path = request.original_path
-                    redirect(i18n_path(path, default_locale))
+                    # ORIGINAL_PATH is relative to the middleware's mount.
+                    mount = request.environ.get(_MOUNT_KEY, '')
+                    redirect(i18n_path(mount + request.original_path, default_locale))
                 else:
                     request.gettext = self.gettext_apis[locale]
             else:
@@ -398,6 +411,8 @@ class I18NPlugin(object):
         as ``LOCALE`` key. It is then used by the plugin part of this class to
         provide translation methods to the rest of the app.
         """
+        if not path:
+            return None
         path_prefix = path.split('/')[1].lower()
         for locale in self.locales:
             if path_prefix == locale.lower():

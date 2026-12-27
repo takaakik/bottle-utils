@@ -431,3 +431,97 @@ def test_localized_template(template, client, app, locale):
     res = client.get('/' + locale + '/view')
     template.assert_called_once_with('page_' + locale, title='A & B', page=1)
     assert res.text == 'page_' + locale + ': A &amp; B 1'
+
+
+def _mount(prefix, application):
+    def dispatch(environ, start_response):
+        path = environ['PATH_INFO']
+        if path != prefix and not path.startswith(prefix + '/'):
+            start_response('404 Not Found', [('Content-Type', 'text/plain')])
+            return [b'Outside mount']
+        return application(dict(environ, SCRIPT_NAME=prefix,
+                                PATH_INFO=path[len(prefix):]), start_response)
+    return dispatch
+
+
+@pytest.fixture
+def mounted_client(app, client):
+    environ = bottle.request.environ
+    response = bottle.response.copy(cls=bottle.HTTPResponse)
+    response.body = bottle.response.body
+
+    @app.get('/', name='index')
+    @app.get('/sub/page')
+    @app.get('/links', name='links')
+    def links():
+        req = bottle.request
+        prefix = req.script_name.rstrip('/')
+        return dict(locale=req.locale, path=req.path, original=req.original_path,
+                    current=str(mod.i18n_path()), full=mod.full_path(),
+                    named=mod.i18n_url('links', locale='en') == prefix + '/en/links',
+                    root=str(mod.i18n_path('/sub?x=1')),
+                    explicit=str(mod.i18n_path('/page')),
+                    prefixed=str(mod.i18n_path('/sub/page')),
+                    similar=str(mod.i18n_path('/submarine')))
+
+    try:
+        yield lambda prefix: webtest.TestApp(_mount(prefix, client.app))
+    finally:
+        bottle.request.bind(environ)
+        response.apply(bottle.response)
+
+
+@pytest.mark.parametrize('prefix', ['', '/sub', '/services/shop'])
+def test_mounted_locale_redirect(mounted_client, prefix):
+    web = mounted_client(prefix)
+    query = '?x=1&tag=&tag=2&flag&q=%252F'
+    for locale in ('en', 'fr'):
+        redirect = web.get(prefix + '/page' + query, status=302)
+        assert urlsplit(redirect.location).path == prefix + '/' + locale + '/page'
+        assert urlsplit(redirect.location).query == query[1:]
+        page = redirect.follow(status=200)
+        assert page.json['locale'] == locale
+        assert page.json['path'] == '/' + locale + '/page' + query
+        assert web.get(prefix + '/fr/page').json['locale'] == 'fr'
+    plain = web.get(prefix + '/plain', status=200)
+    assert plain.json == {'locale': 'fr', 'greeting': 'Hello'}
+    assert 'Set-Cookie' not in plain.headers
+
+
+@pytest.mark.parametrize('path', ['/sub', '/sub/', '/sub?x=1', '/sub/?x=1'])
+def test_mount_root_redirect(mounted_client, path):
+    web = mounted_client('/sub')
+    redirect = web.get(path, status=302)
+    assert urlsplit(redirect.location).path == '/sub/en/'
+    assert urlsplit(redirect.location).query == urlsplit(path).query
+    result = redirect.follow(status=200)
+    assert result.json['path'] == '/'
+    assert result.json['locale'] == 'en'
+
+
+@pytest.mark.parametrize('path', ['/sub/en', '/sub/en/'])
+def test_localized_mount_root(mounted_client, path):
+    result = mounted_client('/sub').get(path, status=200)
+    assert result.json['path'] == '/'
+    assert result.json['current'] == '/sub/en/'
+
+
+def test_mounted_paths(mounted_client):
+    web = mounted_client('/sub')
+    assert web.get('/sub/fr/links?x=1').json == {
+        'locale': 'fr', 'path': '/links', 'original': '/fr/links?x=1',
+        'current': '/sub/fr/links?x=1', 'full': '/sub/links?x=1',
+        'named': True, 'explicit': '/sub/fr/page', 'root': '/sub/fr/?x=1',
+        'prefixed': '/sub/fr/page', 'similar': '/sub/fr/submarine',
+    }
+    redirect = web.get('/sub/sub/page', status=302)
+    assert urlsplit(redirect.location).path == '/sub/fr/sub/page'
+    assert redirect.follow(status=200).json['path'] == '/sub/page'
+
+
+def test_locale_outside_mount(mounted_client, client, app, monkeypatch):
+    # Move the dispatcher inside the middleware, after locale matching.
+    monkeypatch.setattr(client.app, 'app', _mount('/sub', app))
+    redirect = client.get('/sub/links?x=1', status=302)
+    assert urlsplit(redirect.location).path == '/en/sub/links'
+    assert redirect.follow(status=200).json['current'] == '/en/sub/links?x=1'

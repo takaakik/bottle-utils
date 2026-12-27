@@ -1,4 +1,7 @@
 Unreleased
+  - Preserve the WSGI mount in locale redirects and localized paths, including
+    named routes. With I18NPlugin inside /sub, links now use /sub/en/page.
+    Accept an empty PATH_INFO at the mount root.
   - Report date parser overflows as ordinary date validation errors.
   - Reject float and Decimal NaNs in InRangeValidator when either bound
     is set. Use the 'nan' message key to customize the error.
