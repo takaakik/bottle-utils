@@ -1,3 +1,6 @@
+from decimal import Decimal as _Decimal
+from math import isnan as _isnan
+
 import dateutil.parser
 
 from ._messages import _message as _
@@ -77,7 +80,8 @@ class Required(Validator):
 class DateValidator(Validator):
     """
     Validates date fields. This validator attempts to parse the data as date (or
-    date/time) data. When the data cannot be parsed, it fails.
+    date/time) data using dateutil. Invalid dates and parser overflows both
+    produce a ``date`` error. Validation leaves the input unchanged.
 
     :error name(s): date
     """
@@ -88,7 +92,7 @@ class DateValidator(Validator):
     def validate(self, value):
         try:
             dateutil.parser.parse(value)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise ValidationError('date', {'value': value, 'exc': str(exc)})
 
 
@@ -97,17 +101,18 @@ class InRangeValidator(Validator):
     Validates that value is within a range between two values. This validator
     works with any objects that support ``>`` and ``<`` operators.
 
-    The ``min_value`` and ``max_value`` arguments are used to set the lower and
-    upper bounds respectively. The check for those bounds are only done when
-    the arguments are supplied so, when both arguments are omitted, this
-    validator is effectively pass-through.
+    Bounds are inclusive. With at least one bound, float and Decimal NaNs
+    produce a ``nan`` error. Positive and negative infinity follow the usual
+    bound comparisons. Without bounds, all values pass, including NaN.
+    ``None`` always passes.
 
-    :error name(s): min_val, max_val
+    :error name(s): min_val, max_val, nan
     """
 
     messages = {
         'min_val': _('{value} is too small'),
         'max_val': _('{value} is too large'),
+        'nan': _('{value} is not a valid number'),
     }
 
     def __init__(self, min_value=None, max_value=None, **kwargs):
@@ -116,8 +121,11 @@ class InRangeValidator(Validator):
         super(InRangeValidator, self).__init__(**kwargs)
 
     def validate(self, value):
-        if value is None:
+        if value is None or (self.min_value is None and self.max_value is None):
             return
+        if ((isinstance(value, float) and _isnan(value)) or
+                (isinstance(value, _Decimal) and value.is_nan())):
+            raise ValidationError('nan', {'value': value})
         if self.min_value is not None and self.min_value > value:
             raise ValidationError(
                 'min_val', {'value': value, 'min': self.min_value})

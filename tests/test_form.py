@@ -11,6 +11,7 @@ Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
 import gettext
+from decimal import Decimal
 from unittest import mock
 
 import bottle
@@ -527,7 +528,18 @@ def test_checkbox_binding(expected, submitted, result):
     assert field.processed_value is result
 
 
-def test_field_revalidation_without_rebinding():
+@pytest.fixture
+def untranslated_request():
+    # A preceding WebTest request may have left a translator bound.
+    previous = bottle.request.environ
+    try:
+        bottle.request.bind({})
+        yield
+    finally:
+        bottle.request.bind(previous)
+
+
+def test_field_revalidation_without_rebinding(untranslated_request):
     limit = mod.InRangeValidator(max_value=2)
     field = mod.IntegerField(name='count', validators=[limit])
     field.bind_value('3')
@@ -540,7 +552,7 @@ def test_field_revalidation_without_rebinding():
 
 
 @pytest.mark.parametrize('value', [None, '', 0, False])
-def test_rebind_falsy_value(value):
+def test_rebind_falsy_value(untranslated_request, value):
     class InputForm(mod.Form):
         item = mod.FileField(validators=[mod.Required()])
 
@@ -559,7 +571,7 @@ def test_rebind_falsy_value(value):
     assert form.processed_data == {'item': 'new'}
 
 
-def test_rebind_clears_field_error_immediately():
+def test_rebind_clears_field_error_immediately(untranslated_request):
     field = mod.IntegerField(name='count')
     field.bind_value('bad')
     assert not field.is_valid()
@@ -576,7 +588,7 @@ def test_rebind_clears_field_error_immediately():
     ('0', '0 is too small'),
     ('2', 'Postprocessing failed'),
 ])
-def test_revalidate_field_stages(bad, message):
+def test_revalidate_field_stages(untranslated_request, bad, message):
     class OrderForm(mod.Form):
         count = mod.IntegerField(validators=[mod.InRangeValidator(1)],
                                  messages={'pre': 'Preprocessing failed',
@@ -634,7 +646,7 @@ def test_revalidate_form_error_and_instance_isolation():
     assert second.error == second.right.error == ''
 
 
-def test_repeat_validation_from_raw_input():
+def test_repeat_validation_from_raw_input(untranslated_request):
     events = []
 
     class CountForm(mod.Form):
@@ -666,3 +678,97 @@ def test_repeat_validation_from_raw_input():
         assert form.count.value == '3'
         assert form.count.processed_value == 8
         assert form.processed_data == expected
+
+
+# Existing date and range behavior.
+@pytest.mark.parametrize('value', ['2024-02-29', 'February 29, 2024'])
+def test_date_field_preserves_input(value):
+    field = mod.DateField(name='day')
+    field.bind_value(value)
+    assert field.is_valid()
+    assert type(field.processed_value) is str
+    assert field.processed_value == value
+
+
+@pytest.mark.parametrize('value', ['2023-02-29', 'not a date'])
+def test_invalid_date(value):
+    with pytest.raises(mod.ValidationError) as error:
+        mod.DateValidator()(value)
+    assert error.value.message == 'date'
+    assert error.value.params['value'] == value
+    assert error.value.params['exc']
+
+
+@pytest.mark.parametrize('low, high, value', [
+    (0, 5, 0), (0, 5, 5), (0, 5, 2.5), (0, 5, None),
+    (0, None, float('inf')), (None, 5, float('-inf')),
+    (None, None, float('nan')), (None, None, Decimal('NaN')),
+    (Decimal('1'), Decimal('2'), Decimal('1.25')),
+    ('a', 'z', 'm'),
+])
+def test_range_accepts(low, high, value):
+    assert mod.InRangeValidator(low, high)(value) is None
+
+
+@pytest.mark.parametrize('value, key, bound', [
+    (-1, 'min_val', {'min': 0}),
+    (5.1, 'max_val', {'max': 5}),
+    (float('-inf'), 'min_val', {'min': 0}),
+    (float('inf'), 'max_val', {'max': 5}),
+])
+def test_range_bound_errors(value, key, bound):
+    with pytest.raises(mod.ValidationError) as error:
+        mod.InRangeValidator(0, 5)(value)
+    assert error.value.message == key
+    assert error.value.params == {'value': value, **bound}
+
+
+def test_float_field_without_bounds_accepts_nan():
+    field = mod.FloatField(name='amount')
+    field.bind_value('NaN')
+    assert field.is_valid()
+    assert str(field.processed_value) == 'nan'
+
+
+# Regression cases for parser overflow and unordered numeric input.
+def test_date_overflow_parameters():
+    with mock.patch('dateutil.parser.parse', side_effect=OverflowError('too large')):
+        with pytest.raises(mod.ValidationError) as error:
+            mod.DateValidator()('9999999999999999')
+    assert error.value.message == 'date'
+    assert error.value.params == {'value': '9999999999999999', 'exc': 'too large'}
+
+
+@pytest.mark.parametrize('low, high', [(0, None), (None, 5), (0, 5)])
+@pytest.mark.parametrize('value', [float('nan'), Decimal('NaN'), Decimal('sNaN')])
+def test_bounded_range_rejects_nan(low, high, value):
+    with pytest.raises(mod.ValidationError) as error:
+        mod.InRangeValidator(low, high)(value)
+    assert error.value.message == 'nan'
+    assert error.value.params['value'] is value
+
+
+@pytest.mark.parametrize('field, value, expected', [
+    (mod.DateField(), '9999999999999999',
+     '9999999999999999 does not look like a valid date'),
+    (mod.DateField(messages={'date': 'Invalid date: {value}'}),
+     '9999999999999999', 'Invalid date: 9999999999999999'),
+    (mod.FloatField(validators=[mod.InRangeValidator(0, 5)]),
+     'NaN', 'nan is not a valid number'),
+    (mod.FloatField(validators=[mod.InRangeValidator(max_value=5, messages={
+        'nan': 'Invalid amount: {value}'})]), 'NaN', 'Invalid amount: nan'),
+])
+def test_invalid_numeric_input_post(field, value, expected):
+    class InputForm(mod.Form):
+        item = field
+
+    app = bottle.Bottle()
+
+    @app.post('/')
+    def submit():
+        form = InputForm(bottle.request.forms)
+        return dict(valid=form.is_valid(), error=str(form.item.error),
+                    data=form.processed_data)
+
+    result = webtest.TestApp(app).post('/', {'item': value}, status=200)
+    assert result.json == {'valid': False, 'error': expected, 'data': {}}

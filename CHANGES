@@ -1,4 +1,7 @@
 Unreleased
+  - Report date parser overflows as ordinary date validation errors.
+  - Reject float and Decimal NaNs in InRangeValidator when either bound
+    is set. Use the 'nan' message key to customize the error.
   - Clear stale errors when rebinding or revalidating fields. Revalidating
     a form now rebuilds processed_data from the current inputs and removes
     previous form and field errors.
