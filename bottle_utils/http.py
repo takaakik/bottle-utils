@@ -9,6 +9,7 @@ import os
 import time
 import functools
 from io import UnsupportedOperation as _UnsupportedOperation
+from math import floor as _floor
 
 from bottle import (HTTPResponse, HTTPError, parse_date, parse_range_header,
                     request, response)
@@ -134,6 +135,26 @@ def iter_read_range(fd, offset, length, chunksize=1024*1024):
         yield chunk
 
 
+def _parse_http_date(value):
+    """Accept a single HTTP-date, including the two obsolete wire formats."""
+    value = value.strip(' \t')
+    if not value or len(value) > len('Wednesday, 01-Jan-00 00:00:00 GMT'):
+        return None
+    seconds = parse_date(value)
+    if seconds is None:
+        return None
+    # Bottle also accepts trailing text and normalizes invalid calendar dates.
+    try:
+        utc = time.gmtime(seconds)
+    except (OverflowError, OSError, ValueError):
+        return None
+    if value == time.strftime(TIMESTAMP_FMT, utc) or value == time.asctime(utc):
+        return seconds
+    if value == time.strftime('%A, %d-%b-%y %H:%M:%S GMT', utc):
+        return seconds
+    return None
+
+
 def send_file(content, filename, size=None, timestamp=None):
     """
     Convert file data into an HTTP response.
@@ -187,11 +208,10 @@ def send_file(content, filename, size=None, timestamp=None):
         headers['Content-Length'] = size
     headers['Last-Modified'] = format_ts(timestamp)
 
-    # Check if If-Modified-Since header is in request and respond early if so
-    if timestamp:
-        modsince = request.environ.get('HTTP_IF_MODIFIED_SINCE')
-        modsince = modsince and parse_date(modsince.split(';')[0].strip())
-        if modsince is not None and modsince >= timestamp:
+    if (timestamp is not None and request.method in ('GET', 'HEAD')
+            and 'HTTP_IF_NONE_MATCH' not in request.environ):
+        modsince = _parse_http_date(request.environ.get('HTTP_IF_MODIFIED_SINCE', ''))
+        if modsince is not None and modsince >= _floor(timestamp):
             headers['Date'] = format_ts()
             return HTTPResponse(status=304, **headers)
 
@@ -203,7 +223,9 @@ def send_file(content, filename, size=None, timestamp=None):
         headers['Accept-Ranges'] = 'bytes'
 
     ranges = request.environ.get('HTTP_RANGE', '')
-    if request.method == 'GET' and size and ranges[:6].lower() == 'bytes=':
+    # Without a strong validator we cannot safely resume an If-Range request.
+    if (request.method == 'GET' and size and 'HTTP_IF_RANGE' not in request.environ
+            and ranges[:6].lower() == 'bytes='):
         # Bottle expects lowercase bytes= and skips unsatisfiable ranges.
         first = next(parse_range_header('bytes=' + ranges[6:], size), None)
         if first is None:

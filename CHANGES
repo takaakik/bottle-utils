@@ -1,4 +1,9 @@
 Unreleased
+  - Evaluate If-Modified-Since only for GET and HEAD without If-None-Match.
+    Compare at Last-Modified precision, including timestamp zero. Ignore
+    invalid or multiple dates, including legacy semicolon suffixes.
+    Return the full representation for If-Range requests unless a prior
+    condition yields 304, since send_file() has no strong validator.
   - Fix send_file() to return 206 for the first satisfiable byte range
     and include Content-Range in 416 responses. Match the bytes unit
     case-insensitively and ignore unknown units and Range on non-GET requests.

@@ -60,6 +60,7 @@ MODIFIED = 'Sat, 01 Jan 2000 00:00:00 GMT'
 def file_client():
     app = bottle.Bottle()
     app.config['catchall'] = False
+    app.config['test.timestamp'] = 946684800
     with ExitStack() as streams:
         @app.route('/<filename>', method=['GET', 'POST'])
         def download(filename):
@@ -69,7 +70,8 @@ def file_client():
             stream = streams.enter_context(factory(data))
             if filename == 'nonseek.png':
                 stream = NonSeekable(stream)
-            return send_file(stream, filename, size=size, timestamp=946684800)
+            return send_file(stream, filename, size=size,
+                             timestamp=app.config['test.timestamp'])
 
         yield TestApp(app)
 
@@ -114,15 +116,99 @@ def test_send_file_head(file_client):
     assert response.headers['Last-Modified'] == MODIFIED
 
 
-@pytest.mark.parametrize('date, status, body', [
-    (MODIFIED, 304, b''),
-    ('Fri, 31 Dec 1999 23:59:59 GMT', 200, DATA),
-    ('not a date', 200, DATA),
+OLDER = 'Fri, 31 Dec 1999 23:59:59 GMT'
+NEWER = 'Sat, 01 Jan 2000 00:00:01 GMT'
+EPOCH = 'Thu, 01 Jan 1970 00:00:00 GMT'
+
+
+@pytest.mark.parametrize('method, date, status', [
+    ('get', '', 200),
+    ('get', 'not a date', 200),
+    ('get', OLDER, 200),
+    ('get', MODIFIED, 304),
+    ('get', NEWER, 304),
+    ('get', MODIFIED + ', ' + NEWER, 200),
+    ('get', MODIFIED + '; length=6', 200),
+    ('get', MODIFIED + ' extra', 200),
+    ('get', 'Sat, 32 Jan 2000 00:00:00 GMT', 200),
+    ('get', '1 Jan 2000 9999999999999999:0:0', 200),
+    ('get', 'Saturday, 01-Jan-00 00:00:00 GMT', 304),
+    ('get', 'Sat Jan  1 00:00:00 2000', 304),
+    ('head', MODIFIED, 304),
+    ('head', OLDER, 200),
+    ('post', MODIFIED, 200),
 ])
-def test_send_file_if_modified_since(file_client, date, status, body):
+def test_send_file_if_modified_since(file_client, method, date, status):
+    request = getattr(file_client, method)
+    response = request('/image.png', headers={'If-Modified-Since': date}, status=status)
+    assert response.body == (b'' if status == 304 or method == 'head' else DATA)
+    assert 'Content-Range' not in response.headers
+    if status == 304:
+        assert 'Date' in response.headers
+    else:
+        assert response.headers['Last-Modified'] == MODIFIED
+        assert response.headers['Content-Length'] == str(len(DATA))
+
+
+@pytest.mark.parametrize('timestamp, date, status', [
+    (None, 'Fri, 31 Dec 9999 23:59:59 GMT', 200),
+    (0, EPOCH, 304),
+    (946684800.75, MODIFIED, 304),
+    (946684800.75, OLDER, 200),
+    (-0.5, 'Wed, 31 Dec 1969 23:59:59 GMT', 304),
+])
+def test_send_file_timestamp_precision(file_client, timestamp, date, status):
+    file_client.app.config['test.timestamp'] = timestamp
     response = file_client.get('/image.png', headers={'If-Modified-Since': date},
                                status=status)
+    assert response.body == (b'' if status == 304 else DATA)
+    if status == 200 and timestamp is not None:
+        assert response.headers['Last-Modified'] == MODIFIED
+
+
+@pytest.mark.parametrize('headers, status, body', [
+    ({'If-None-Match': '"other"', 'If-Modified-Since': MODIFIED}, 200, DATA),
+    ({'If-None-Match': '', 'If-Modified-Since': MODIFIED}, 200, DATA),
+    ({'If-Modified-Since': MODIFIED, 'Range': 'bytes=1-2'}, 304, b''),
+    ({'If-Modified-Since': NEWER, 'Range': 'bytes=6-'}, 304, b''),
+    ({'If-Modified-Since': MODIFIED, 'Range': 'bytes=1-2',
+      'If-Range': MODIFIED}, 304, b''),
+    ({'If-Modified-Since': OLDER, 'Range': 'bytes=1-2'}, 206, DATA[1:3]),
+    ({'If-None-Match': '"other"', 'If-Modified-Since': MODIFIED,
+      'Range': 'bytes=1-2'}, 206, DATA[1:3]),
+])
+def test_send_file_preconditions(file_client, headers, status, body):
+    response = file_client.get('/image.png', headers=headers, status=status)
     assert response.body == body
+    if status == 206:
+        assert response.headers['Content-Range'] == 'bytes 1-2/6'
+        assert response.headers['Content-Length'] == '2'
+    else:
+        assert 'Content-Range' not in response.headers
+
+
+@pytest.mark.parametrize('validator, byte_range', [
+    ('"tag"', 'bytes=1-2'),
+    ('W/"tag"', 'bytes=1-2'),
+    (MODIFIED, 'bytes=1-2'),
+    (OLDER, 'bytes=1-2'),
+    ('invalid', 'bytes=1-2'),
+    ('', 'bytes=1-2'),
+    (MODIFIED, None),
+    (MODIFIED, 'bytes=6-'),
+])
+def test_send_file_if_range(file_client, validator, byte_range):
+    headers = {'If-Range': validator}
+    if byte_range is not None:
+        headers['Range'] = byte_range
+    response = file_client.get('/image.png', headers=headers, status=200)
+    assert response.body == DATA
+    assert response.headers['Content-Length'] == str(len(DATA))
+    assert response.headers['Last-Modified'] == MODIFIED
+    assert response.headers['Accept-Ranges'] == 'bytes'
+    assert response.headers['Content-Type'] == 'image/png'
+    assert 'Content-Range' not in response.headers
+    assert 'ETag' not in response.headers
 
 
 @pytest.mark.parametrize('offset, length, expected', [
