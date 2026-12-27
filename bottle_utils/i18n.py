@@ -417,8 +417,10 @@ class I18NPlugin(object):
 
     def set_locale(self, locale):
         """
-        Store the passed in ``locale`` in a 'locale' cookie, which is used to
-        override the value of the global ``default_locale``.
+        Set ``request.locale`` and store the preferred locale in a cookie
+        for subsequent requests. Keep the current request's translation API.
         """
+        if hasattr(request, 'locale'):
+            del request.locale
         request.locale = locale
         response.set_cookie('locale', locale, path='/')

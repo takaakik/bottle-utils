@@ -301,6 +301,62 @@ def test_locale_redirect_and_cookie(client):
     assert client.get('/en/page').json['greeting'] == 'Hello'
 
 
+@pytest.mark.parametrize('path, changes, current, following', [
+    ('/en/change', ('fr',), 'Hello', 'Bonjour'),
+    ('/fr/change', ('en',), 'Bonjour', 'Hello'),
+    ('/fr/change', ('fr',), 'Bonjour', 'Bonjour'),
+    ('/en/change', ('fr', 'en', 'fr'), 'Hello', 'Bonjour'),
+    ('/plain-change', ('fr',), 'Hello', 'Bonjour'),
+])
+def test_set_locale(client, app, path, changes, current, following):
+    @app.get('/change')
+    @app.get('/plain-change', no_i18n=True)
+    def change():
+        translator = bottle.request.gettext
+        greeting = mod.lazy_gettext('Hello')
+        for locale in changes:
+            client.app.set_locale(locale)
+            assert bottle.request.locale == locale
+            assert bottle.request.gettext is translator
+        return str(greeting)
+
+    res = client.get(path, status=200)
+    assert res.text == current
+    final = changes[-1]
+    assert client.cookies['locale'] == final
+    assert next(iter(client.cookiejar)).path == '/'
+    redirect = client.get('/page', status=302)
+    assert urlsplit(redirect.location).path == '/' + final + '/page'
+    page = redirect.follow(status=200)
+    assert page.json['locale'] == final
+    assert page.json['greeting'] == following
+
+
+def test_set_locale_redirect(client, app):
+    @app.get('/switch')
+    def switch():
+        client.app.set_locale('fr')
+        bottle.redirect('/page')
+
+    redirect = client.get('/en/switch', status=302)
+    assert client.cookies['locale'] == 'fr'
+    localized = redirect.follow(status=302)
+    assert urlsplit(localized.location).path == '/fr/page'
+    assert localized.follow(status=200).json['greeting'] == 'Bonjour'
+
+
+def test_set_locale_without_existing_locale(client, app):
+    # Bypass apply() to exercise the original setter with an unsupported value.
+    @app.get('/choose', skip=[client.app])
+    def choose():
+        client.app.set_locale('zz')
+        return bottle.request.locale
+
+    assert client.get('/choose').text == 'zz'
+    assert client.cookies['locale'] == 'zz'
+    assert urlsplit(client.get('/page', status=302).location).path == '/zz/page'
+
+
 def test_no_i18n_route(client):
     client.get('/fr/page')
     res = client.get('/plain', status=200)
