@@ -455,3 +455,69 @@ def test_form_translation_per_request(monkeypatch):
     translate.side_effect = AttributeError('translation failed')
     with pytest.raises(AttributeError, match='translation failed'):
         client.post('/fr/')
+
+
+@pytest.mark.parametrize('checked', [False, True])
+def test_html_checkboxes(checked):
+    class ConsentForm(mod.Form):
+        consent = mod.BooleanField(validators=[mod.Required()])
+        news = mod.BooleanField(default=True)
+        terms = mod.BooleanField(value='terms_ok')
+
+    app = bottle.Bottle()
+
+    @app.get('/')
+    def page():
+        return """<form action="/" method="post">
+            <input type="checkbox" name="consent">
+            <input type="checkbox" name="news" checked>
+            <input type="checkbox" name="terms" value="terms_ok">
+        </form>"""
+
+    @app.post('/')
+    def submit():
+        form = ConsentForm(bottle.request.forms)
+        return dict(valid=form.is_valid(), data=form.processed_data,
+                    error=str(form.consent.error), consent=form.consent.checked,
+                    news=form.news.checked, terms=form.terms.checked)
+
+    form = webtest.TestApp(app).get('/').form
+    form['consent'].checked = checked
+    form['news'].checked = False
+    form['terms'].checked = True
+    data = {'news': False, 'terms': True}
+    if checked:
+        data['consent'] = True
+    assert form.submit().json == {
+        'valid': checked, 'data': data, 'consent': checked,
+        'error': '' if checked else 'This field is required',
+        'news': False, 'terms': True,
+    }
+
+
+@pytest.mark.parametrize('expected, submitted, result', [
+    (None, None, False),
+    (None, 'on', True),
+    (None, '', False),
+    (None, 'other', False),
+    (None, True, True),
+    (None, False, False),
+    (None, ['other', 'on'], True),
+    (None, (None,), False),
+    (None, [], False),
+    (None, (), False),
+    ('terms_ok', 'on', False),
+    ('terms_ok', ('other', 'terms_ok'), True),
+    (False, False, False),
+    (0, False, False),
+    (False, 0, True),
+    (0, 0, True),
+    ('', '', True),
+])
+def test_checkbox_binding(expected, submitted, result):
+    field = mod.BooleanField(name='item', value=expected, default=not result)
+    assert field.checked is not result
+    field.bind_value(submitted)
+    assert field.checked is result
+    assert field.is_valid()
+    assert field.processed_value is result

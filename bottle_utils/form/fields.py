@@ -315,11 +315,17 @@ class BooleanField(Field):
     """
     Field for working with boolean values.
 
-    Two additional constructor arguments are added. The ``default`` argument is
-    used to specify the default state of the field, which can be used in the
-    template to, for instance, check or uncheck a checkbox or radio button. The
-    ``expected_value`` is the base value of the field against which the bound
-    value is checked: if they match, the Python value of the field is ``True``.
+    The ``value`` argument specifies the expected submitted value. When it is
+    ``None``, the field expects ``'on'``, the standard value sent by a checked
+    HTML checkbox without a value attribute. For example, pair
+    ``news = BooleanField(default=True)`` with this SimpleTemplate markup::
+
+        <input type="checkbox" name="news" {{'checked' if form.news.checked else ''}}>
+
+    The ``default`` argument controls ``checked`` only before binding. After
+    binding, a missing checkbox is false even when ``default=True``. Python
+    booleans are used directly. For collections, the expected value must
+    be present.
 
     :Python type: bool
     :type: checkbox
@@ -346,13 +352,14 @@ class BooleanField(Field):
         return self.parse(self.value)
 
     def parse(self, value):
-        if not value or isinstance(value, str):
-            return self.expected_value == value
-        # Bool values may be passed to it as initial values
         if isinstance(value, bool):
             return value
-        # Check if value is present in collection
-        return self.expected_value in value
+        if value is None:
+            return False
+        expected = 'on' if self.expected_value is None else self.expected_value
+        if not value or isinstance(value, str):
+            return expected == value
+        return expected in value
 
 
 class SelectField(Field):

@@ -1,4 +1,7 @@
 Unreleased
+  - Fix BooleanField for HTML checkboxes without a value attribute. The
+    expected value defaults to 'on', missing input is false, and Python
+    booleans take precedence over equality with the configured value.
   - Display built-in form validation errors in English without I18NPlugin.
     Configured translations still resolve when the message is used.
   - Apply no_cache() to returned and raised HTTP responses, including
