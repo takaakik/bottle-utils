@@ -1,110 +1,140 @@
 Unreleased
-  - Enforce Cache-Control: no-store on XHR responses from roca_view(),
-    including returned and raised HTTP responses. This overrides cache
-    directives set by the handler or renderer.
-  - Preserve IPv6 brackets and avoid duplicate ports in common.full_url(),
-    html.full_url() and metadata URLs, including the WSGI SERVER_NAME fallback.
-  - Percent-encode WSGI paths and mount points in automatic locale redirects.
-    Preserve the original query string and literal path characters such as
-    question marks, number signs and percent signs.
-  - Preserve the WSGI mount in locale redirects and localized paths, including
-    named routes. With I18NPlugin inside /sub, links now use /sub/en/page.
-    Accept an empty PATH_INFO at the mount root.
-  - Report date parser overflows as ordinary date validation errors.
-  - Reject float and Decimal NaNs in InRangeValidator when either bound
-    is set. Use the 'nan' message key to customize the error.
-  - Clear stale errors when rebinding or revalidating fields. Revalidating
-    a form now rebuilds processed_data from the current inputs and removes
-    previous form and field errors.
-  - Fix BooleanField for HTML checkboxes without a value attribute. The
-    expected value defaults to 'on', missing input is false, and Python
-    booleans take precedence over equality with the configured value.
-  - Display built-in form validation errors in English without I18NPlugin.
-    Configured translations still resolve when the message is used.
-  - Apply no_cache() to returned and raised HTTP responses, including
-    send_file(), redirects and errors. Existing Cache-Control directives
-    are replaced with private, no-cache.
-  - Recognize standalone dotted extensions in get_mimetype() and send_file().
-    A bare .html now selects text/html. Extension matching remains case-sensitive.
-  - Generate and validate English HTTP dates independently of LC_TIME.
-    Document conditional requests, byte ranges and stream ownership.
-  - send_file() takes ownership of the supplied stream. Like full GETs,
-    range responses now close it, including on early termination. HEAD,
-    304 and 416 close it immediately. Do not reuse these streams.
-    Standalone iter_read_range() leaves the stream open.
-  - Send Content-Length: 0 for known empty files and omit Content-Length
-    on HEAD when the size is unknown.
-  - Evaluate If-Modified-Since only for GET and HEAD without If-None-Match.
-    Compare at Last-Modified precision, including timestamp zero. Ignore
-    invalid or multiple dates, including legacy semicolon suffixes.
-    Return the full representation for If-Range requests unless a prior
-    condition yields 304, since send_file() has no strong validator.
-  - Fix send_file() to return 206 for the first satisfiable byte range
-    and include Content-Range in 416 responses. Match the bytes unit
-    case-insensitively and ignore unknown units and Range on non-GET requests.
-  - Fix iter_read_range() on non-seekable streams. Skip the requested
-    offset in bounded chunks, handling short reads and stopping at EOF.
-    Non-positive chunk sizes now raise ValueError before any I/O.
-  - Fix HTTP 500 errors when I18NPlugin.set_locale() changes an existing
-    request locale. The current request keeps its translation API.
-  - Fix HTTP 500 errors on requests with a query string in I18NPlugin.
-    Preserve the original query string when redirecting to a localized URL.
+
+Requirements and migration
+  - Require Python >= 3.11 (tested through 3.15), Bottle >= 0.13.0 and
+    python-dateutil >= 2.9.0.
+  - End Python 2 support while keeping PY2, PY3, unicode and
+    basestring available from bottle_utils.common.
+  - Security: remove the fixed flash.SECRET and pickle-based Flash cookies.
+    Configure a private, application-specific flash.secret on all workers
+    and upgrade them together. Old Flash cookies are discarded without
+    deserialization.
+    Only text messages are supported. HMAC-SHA256 authenticates the new
+    UTF-8 and URL-safe Base64 cookies without encrypting their contents.
+  - Flash cookies now default to HttpOnly and SameSite=Lax. This intentional
+    change affects JavaScript access and cross-site requests. Configure
+    flash.secure, flash.httponly, flash.samesite and flash.path for both
+    storage and deletion. Enable Secure in production over HTTPS.
   - Intentional compatibility change: Flash messages that cannot be encoded
     as UTF-8 now raise a plain ValueError with a fixed message. Update
     handlers that catch only UnicodeEncodeError to catch ValueError.
+  - Reject invalid csrf.secret settings with ValueError. Keys must be
+    non-blank bytes or UTF-8 encodable text. Missing keys still raise
+    KeyError. Existing valid keys are used unchanged.
+  - Add optional csrf.secure, csrf.httponly and csrf.samesite settings
+    for issuing, refreshing and deleting CSRF cookies. All three attributes
+    remain omitted by default. Explicit SameSite=None requires Secure.
+    For both modules, use the string "None" only with Secure enabled.
+    Python None omits the SameSite attribute.
+
+Security and cookie handling
   - Flash and CSRF secret validation errors no longer retain the failed
     UTF-8 conversion exception and its input in the exception context.
   - Reject oversized Flash messages before Base64 encoding and signing.
     Skip UTF-8 encoding when the character count alone exceeds the limit.
   - Fix lost Flash messages when saving after consuming a message or
     discarding an invalid cookie in the same request.
-  - Flash cookies now default to HttpOnly and SameSite=Lax. This intentional
-    change affects JavaScript access and cross-site requests. Configure
-    flash.secure, flash.httponly, flash.samesite and flash.path for both
-    storage and deletion. Enable Secure in production over HTTPS.
-  - Security: remove the fixed flash.SECRET and pickle-based Flash cookies.
-    Configure a private, application-specific flash.secret on all workers
-    before upgrading. Old Flash cookies are discarded without recovery.
-    Only text messages are supported. HMAC-SHA256 authenticates the new
-    UTF-8 and URL-safe Base64 cookies without encrypting their contents.
-  - Clarify CSRF token reuse, session binding limitations and how Bottle
-    response handling affects cookie updates, deletion and cache control.
-  - Add optional csrf.secure, csrf.httponly and csrf.samesite settings
-    for issuing, refreshing and deleting CSRF cookies. All three attributes
-    remain omitted by default. Explicit SameSite=None requires Secure.
-  - Reject invalid csrf.secret settings with ValueError. Keys must be
-    non-blank bytes or UTF-8 encodable text. Missing keys still raise
-    KeyError. Existing valid keys are used unchanged.
-  - Compare CSRF tokens with hmac.compare_digest. Reject empty, non-ASCII
-    and non-string tokens, while accepting legacy ASCII bytes. Replace
-    invalid tokens on GET and return HTTP 403 on invalid submissions.
+  - Fix flash messages on Bottle 0.13 and use text for cookie paths
+    and Cache-Control headers.
+  - Store CSRF tokens as text and continue reading earlier byte tokens.
   - Generate CSRF tokens with secrets.token_hex(32). Keep the 64-character
     lowercase hexadecimal format and accept existing signed cookies.
     The csrf module no longer re-exports os or hashlib.
+  - Compare CSRF tokens with hmac.compare_digest. Reject empty, non-ASCII
+    and non-string tokens, while accepting legacy ASCII bytes. Replace
+    invalid tokens on GET and return HTTP 403 on invalid submissions.
   - Fix CSRF cookie deletion on HTTP 403 when the form token is missing
     or mismatched. Submitting a stale form in another tab now clears the
     current cookie. Reload forms that share it before submitting again.
-  - Fix double encoding of query keys and values in quoted_url and
-    i18n_url. Pass unquoted text, including literal percent signs.
-  - QueryDict now decodes percent-encoded keys and values as UTF-8 and
-    treats individual undecodable bytes as Latin-1. Equivalent key spellings
-    share all values in input order. Output always uses UTF-8.
+
+URLs, query strings and internationalization
   - QueryDict now retains all values for repeated keys, including empty
     values. Single-key lookup still returns the last value. Serialization
     groups values by key in first-seen key order and preserves their order
     within each key.
-  - Support Python 3.11 through 3.15. Require Bottle >= 0.13.0 and
-    python-dateutil >= 2.9.0.
+  - QueryDict now decodes percent-encoded keys and values as UTF-8 and
+    treats individual undecodable bytes as Latin-1. Equivalent key spellings
+    share all values in input order. Output always uses UTF-8.
+  - Fix double encoding of query keys and values in quoted_url(), also
+    used by i18n_url(). Pass unquoted text, including literal percent signs.
+    Converting the nested lazy result of i18n_url() to str can still fail.
+  - Preserve IPv6 brackets and avoid duplicate ports in common.full_url(),
+    html.full_url() and metadata URLs, including the WSGI SERVER_NAME fallback.
+  - Fix HTTP 500 errors on requests with a query string in I18NPlugin.
+    Preserve the original query string when redirecting to a localized URL.
+  - Fix HTTP 500 errors when I18NPlugin.set_locale() changes an existing
+    request locale. The current request keeps its translation API.
+  - Preserve the WSGI mount in locale redirects and localized paths, including
+    named routes. With I18NPlugin inside /sub, links now use /sub/en/page.
+    Accept an empty PATH_INFO at the mount root.
+  - Percent-encode WSGI paths and mount points in automatic locale redirects.
+    Preserve the original query string and literal path characters such as
+    question marks, number signs and percent signs.
+
+Forms and validation
   - Fix field validation after binding or rebinding a value.
-  - Fix flash messages on Bottle 0.13 and use text for cookie paths
-    and Cache-Control headers.
-  - Store CSRF tokens as text and continue reading earlier byte tokens.
-  - Remove Python 2 branches while keeping PY2, PY3, unicode and
-    basestring available from bottle_utils.common.
+  - Clear stale errors when rebinding or revalidating fields. Revalidating
+    a form now rebuilds processed_data from the current inputs and removes
+    previous form and field errors.
+    Copy processed_data to keep a snapshot. The same dictionary is
+    cleared and refilled, even if only some fields pass validation.
+  - Fix BooleanField for HTML checkboxes without a value attribute. The
+    expected value defaults to 'on', missing input is false, and Python
+    booleans take precedence over equality with the configured value.
+  - Display built-in form validation errors in English without I18NPlugin.
+    Configured translations still resolve when the message is used.
+  - Report date parser overflows as ordinary date validation errors.
+  - Reject float and Decimal NaNs in InRangeValidator when either bound
+    is set. Use the 'nan' message key to customize the error.
+
+HTTP responses and caching
+  - send_file() takes ownership of the supplied stream. Like full GETs,
+    range responses now close it, including on early termination. HEAD,
+    304 and 416 close it immediately. Do not reuse these streams.
+    Standalone iter_read_range() leaves the stream open.
+    If response construction fails, close the stream if still open.
+  - Fix iter_read_range() on non-seekable streams. Skip the requested
+    offset in bounded chunks, handling short reads and stopping at EOF.
+    Non-positive chunk sizes now raise ValueError before any I/O.
+  - Fix send_file() to return 206 for the first satisfiable byte range
+    and include Content-Range in 416 responses. Match the bytes unit
+    case-insensitively and ignore unknown units and Range on non-GET requests.
+  - Evaluate If-Modified-Since only for GET and HEAD without If-None-Match.
+    Compare at Last-Modified precision, including timestamp zero. Ignore
+    invalid or multiple dates, including legacy semicolon suffixes.
+    Return the full representation for If-Range requests unless a prior
+    condition yields 304, since send_file() has no strong validator.
+  - Send Content-Length: 0 for known empty files and omit Content-Length
+    on HEAD when the size is unknown.
+  - Generate and validate English HTTP dates independently of LC_TIME.
+    Document conditional requests, byte ranges and stream ownership.
+  - Recognize standalone dotted extensions in get_mimetype() and send_file().
+    A bare .html now selects text/html. Extension matching remains case-sensitive.
+  - Apply no_cache() to returned and raised HTTP responses, including
+    send_file(), redirects and errors. Existing Cache-Control directives
+    are replaced with private, no-cache.
+  - Enforce Cache-Control: no-store on XHR responses from roca_view(),
+    including returned and raised HTTP responses. This overrides cache
+    directives set by the handler or renderer.
+
+Packaging, tests and CI
   - Move package metadata to pyproject.toml, separate test and docs
     dependencies and use unittest.mock. Include test helpers in the sdist.
   - Test minimum and latest runtime dependencies with tox and GitHub
     Actions. Check wheel and source distributions in CI.
+  - Isolate Bottle test applications, request state and cookie jars. Use
+    separate temporary directories for parallel tox environments. Restore
+    a shadowed URL test and remove the field order test's dependence on
+    the initial counter value.
+  - Use standard library query parsing and MutableMapping in place of
+    Bottle's private query parser and DictMixin alias.
+
+Documentation
+  - Clarify CSRF token reuse, session binding limitations and how Bottle
+    response handling affects cookie updates, deletion and cache control.
+  - Update Python 3 examples and API references for form validation, HTML
+    escaping, translation, lazy evaluation and metadata. Correct doctests
+    and source docstrings and remove build-time docstring replacements.
 
 0000-00-00 : MASTER : Latest development version
   - Minor i18n-related fix.

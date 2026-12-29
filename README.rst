@@ -5,13 +5,21 @@ Bottle Utils
    :target: https://github.com/takaakik/bottle-utils/actions/workflows/tests.yml
    :alt: Tests and distribution checks
 
-Bottle Utils provides form validation, CSRF protection, flash messages,
-HTML and HTTP helpers, translation tools and lazy evaluation for
-`Bottle <https://bottlepy.org/>`_ applications.
+Bottle Utils is a lightweight collection of helpers for
+`Bottle <https://bottlepy.org/>`_ applications. This independent fork of
+Outernet Inc.'s work is alpha software. Report problems on the
+`fork's issue tracker <https://github.com/takaakik/bottle-utils/issues>`_.
 
-This fork continues work originally developed by Outernet Inc. The project
-is alpha quality. Report problems on the `fork's issue tracker
-<https://github.com/takaakik/bottle-utils/issues>`_.
+* **Form** binds and validates input. **HTML** builds tags and query strings.
+* **i18n** selects locales and translations. **Lazy** defers function calls.
+* **CSRF** checks form tokens. **Flash** carries signed messages between requests.
+* **HTTP** serves streams and controls caching. **AJAX** selects XHR views.
+* **Metadata** renders page and social tags. **Common** handles text, bytes
+  and request URLs.
+
+The library does not provide an ORM, authentication or session management.
+See the `Form guide <docs/source/forms.rst>`_ for field limitations.
+For example, ``EmailField`` alone does not validate email syntax.
 
 **Upgrading Flash in this unreleased fork?** Set ``flash.secret`` before
 upgrading. The fixed ``flash.SECRET`` has been removed, old Flash cookies
@@ -23,8 +31,10 @@ are discarded and messages must be ``str`` values. See the
 Installation
 ------------
 
-The changes in this fork are **unreleased**. Install from the checkout
-below to use them. The package still reports version ``2.0.post2``.
+The changes in this fork are **unreleased**. Install from this checkout
+to use them. The version still reads ``2.0.post2``. Installing by name
+from `PyPI <https://pypi.org/project/bottle-utils/>`_ selects the published
+distribution and does not fetch this fork's changes.
 
 * Python 3.11 or later, tested on 3.11, 3.12, 3.13, 3.14 and 3.15
 * Bottle 0.13.0 or later
@@ -44,6 +54,30 @@ with ``.venv\\Scripts\\Activate.ps1`` in PowerShell instead of ``. .venv/bin/act
 
 Use ``import bottle_utils`` in Python. The distribution name uses a hyphen,
 while the import name uses an underscore.
+
+Quick start
+-----------
+
+Validate a dictionary without a running server or a Bottle request.
+
+.. code-block:: python
+
+    from bottle_utils.form import Form, IntegerField, InRangeValidator, Required
+
+    class Booking(Form):
+        seats = IntegerField(validators=[Required(), InRangeValidator(1, 6)])
+
+    booking = Booking({'seats': '2'})
+    assert booking.is_valid()
+    assert booking.processed_data == {'seats': 2}
+
+    invalid = Booking({'seats': '7'})
+    assert not invalid.is_valid()
+    assert invalid.seats.error
+
+In a Bottle handler, use ``Booking(request.forms.decode())`` for URL-encoded
+form data. Check ``is_valid()`` before using the full result. Failed forms
+can still contain successfully processed fields.
 
 Development
 -----------
@@ -84,6 +118,9 @@ Use ``python -m tox run`` for the full matrix (Python 3.11 through 3.15).
 The ``min`` environments pin Bottle 0.13.0 and python-dateutil 2.9.0.
 Recreate an existing environment with ``-r`` to resolve dependencies again.
 
+GitHub Actions runs the matrix on pushes and pull requests. A separate job
+builds the wheel and source distribution and runs ``twine check --strict``.
+
 Documentation
 ~~~~~~~~~~~~~
 
@@ -93,7 +130,7 @@ English reStructuredText documentation with warnings treated as errors.
 .. code-block:: console
 
    $ python -m pip install --group docs
-   $ python -m sphinx -W --keep-going -b html docs/source docs/build/html
+   $ python -m sphinx -E -a -n -W -b html docs/source docs/build/html
 
 Open ``docs/build/html/index.html`` in a browser.
 

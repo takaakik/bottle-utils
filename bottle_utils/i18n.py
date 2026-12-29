@@ -185,7 +185,7 @@ class I18NPlugin(object):
     That option skips automatic installation. Use :meth:`install_plugin`
     on the underlying Bottle application when wrapping another middleware.
 
-    See the `Bottle plugin API <https://bottlepy.org/docs/stable/plugindev.html>`_
+    See the `Bottle plugin API <https://bottlepy.org/docs/stable/plugins/dev.html#plugin-api>`_
     and `Python gettext documentation <https://docs.python.org/3/library/gettext.html>`_."""
 
     # Bottle plugin name
