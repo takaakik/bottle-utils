@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal as _Decimal
 from math import isnan as _isnan
 
@@ -148,3 +149,31 @@ class LengthValidator(Validator):
             raise ValidationError(
                 'max_len', {'value': value, 'len': self.max_len})
 
+
+
+class RegexValidator(Validator):
+    """Match the entire text against a regular expression.
+
+    Pass a string or compiled pattern to ``pattern``. Construction calls
+    ``re.compile(pattern, flags)`` so invalid patterns fail immediately
+    and compiled patterns require zero flags.
+
+    ``None`` and empty strings pass. Add ``Required()`` to reject blank
+    input. Override the ``regex`` message with ``messages``. The default
+    omits the input, but custom templates can use ``{value}``.
+    """
+
+    messages = {
+        'regex': _('Invalid format'),
+    }
+
+    def __init__(self, pattern, flags=0, **kwargs):
+        self.pattern = re.compile(pattern, flags)
+        super().__init__(**kwargs)
+
+    def validate(self, value):
+        """Raise ``ValidationError`` with key ``regex`` on a mismatch."""
+        if value is None or value == '':
+            return
+        if self.pattern.fullmatch(value) is None:
+            raise ValidationError('regex', {'value': value})

@@ -11,6 +11,7 @@ Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
 import gettext
+import re
 from decimal import Decimal
 from unittest import mock
 
@@ -400,6 +401,7 @@ def test_form_integration():
     (mod.IntegerField(validators=[mod.InRangeValidator(1, 5)]), '6', '6 is too large'),
     (mod.StringField(validators=[mod.LengthValidator(2, 4)]), 'x', 'Must be at least 2 long'),
     (mod.StringField(validators=[mod.LengthValidator(2, 4)]), 'abcde', 'Must not be longer than 4'),
+    (mod.PasswordField(validators=[mod.RegexValidator("[0-9]+")]), "secret", "Invalid format"),
     (mod.StringField(validators=[mod.Required()], messages={'required': 'Missing: {value}'}),
      '', 'Missing: (empty)'),
 ])
@@ -892,3 +894,66 @@ def test_csrf_form_submission():
     page_form['_csrf_token'] = 'invalid'
     page_form.submit(status=403)
     assert len(submissions) == 1
+
+
+@pytest.mark.parametrize('value', [None, '', 'abc', '東京駅', 'café'])
+def test_regex_optional_unicode(value):
+    assert mod.RegexValidator(r'\w+')(value) is None
+
+
+@pytest.mark.parametrize('value', ['xyz', 'abc!', '!abc', 'abc\n', ' ', 'ABC'])
+def test_regex_requires_full_match(value):
+    with pytest.raises(mod.ValidationError) as error:
+        mod.RegexValidator('abc')(value)
+    assert error.value.message == 'regex'
+
+
+def test_regex_flags():
+    mod.RegexValidator('abc', flags=re.IGNORECASE)('ABC')
+
+
+def test_regex_compiled_pattern():
+    pattern = re.compile('abc', re.IGNORECASE)
+    validator = mod.RegexValidator(pattern)
+    validator('ABC')
+    with pytest.raises(ValueError):
+        mod.RegexValidator(pattern, flags=re.ASCII)
+
+
+def test_regex_invalid_pattern_at_construction():
+    with pytest.raises(re.error):
+        mod.RegexValidator('[')
+
+
+@pytest.mark.parametrize('value, expected', [
+    (None, 'This field is required'),
+    ('', 'This field is required'),
+    ('  ', 'This field is required'),
+    ('abc!', 'Unknown code abc!'),
+    ('abc', None),
+])
+def test_regex_form(value, expected):
+    class CodeForm(mod.Form):
+        code = mod.StringField(validators=[
+            mod.Required(),
+            mod.RegexValidator('[a-z]+', messages={'regex': 'Unknown code {value}'}),
+        ])
+
+    form = CodeForm({'code': value})
+    assert form.is_valid() is (expected is None)
+    if expected:
+        assert str(form.code.error) == expected
+
+
+@pytest.mark.usefixtures('bottle_context')
+def test_regex_lazy_translation():
+    class CodeForm(mod.Form):
+        code = mod.StringField(validators=[mod.RegexValidator('[0-9]+')])
+
+    form = CodeForm({'code': 'abc'})
+    assert not form.is_valid()
+    translator = mock.Mock()
+    translator.gettext.return_value = 'Format invalide'
+    bottle.request.gettext = translator
+    assert str(form.code.error) == 'Format invalide'
+    translator.gettext.assert_called_with('Invalid format')

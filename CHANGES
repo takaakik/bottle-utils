@@ -72,6 +72,8 @@ URLs, query strings and internationalization
     question marks, number signs and percent signs.
 
 Forms and validation
+  - Add RegexValidator for full-string matches with optional flags, compiled
+    patterns and a translatable error that omits the submitted text.
   - Fix field validation after binding or rebinding a value.
   - Clear stale errors when rebinding or revalidating fields. Revalidating
     a form now rebuilds processed_data from the current inputs and removes

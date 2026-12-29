@@ -19,7 +19,7 @@ from .fields import (DormantField,
                      SelectField)
 from .forms import Form
 from .validators import (Validator, Required, DateValidator, InRangeValidator,
-                         LengthValidator)
+                         LengthValidator, RegexValidator)
 
 
 __all__ = ['ValidationError',
@@ -40,4 +40,5 @@ __all__ = ['ValidationError',
            'Validator',
            'Required',
            'DateValidator',
-           'InRangeValidator']
+           'InRangeValidator',
+           'RegexValidator']
