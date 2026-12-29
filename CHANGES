@@ -72,6 +72,8 @@ URLs, query strings and internationalization
     question marks, number signs and percent signs.
 
 Forms and validation
+  - Ship an opt-in Japanese gettext catalog for standard form, field and
+    validator errors, including RegexValidator. See the forms and i18n guides.
   - Add RegexValidator for full-string matches with optional flags, compiled
     patterns and a translatable error that omits the submitted text.
   - Fix field validation after binding or rebinding a value.

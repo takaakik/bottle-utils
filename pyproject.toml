@@ -47,3 +47,6 @@ version = { attr = "bottle_utils.__version__" }
 [tool.setuptools.packages.find]
 include = ["bottle_utils", "bottle_utils.*"]
 namespaces = false
+
+[tool.setuptools.package-data]
+bottle_utils = ["locale/*/LC_MESSAGES/*.po", "locale/*/LC_MESSAGES/*.mo"]

@@ -68,6 +68,75 @@ can see these defaults. In SimpleTemplate, use escaped text output::
 
     <p>{{ _('Hello') }}</p>
 
+.. _form-catalogs:
+
+Bundled form translations
+-------------------------
+
+Both the wheel and source distribution include
+``bottle_utils/locale/ja/LC_MESSAGES/bottle_utils.po`` and its compiled
+``.mo``. Only the MO is needed at runtime. The Japanese example in
+:doc:`forms` selects this directory and the ``bottle_utils`` domain
+explicitly. Only Japanese is bundled. Adding English to that configuration
+triggers the missing-catalog warning described above.
+
+If you already use the application in the first example, keep its
+``messages`` domain and install your own Japanese MO first. After creating
+``wsgi_app``, before serving requests, append the bundled translations
+as a fallback. Your translations win for matching message IDs.
+
+.. code-block:: python
+
+    import gettext
+    from importlib.resources import files
+
+    catalog = gettext.translation(
+        'bottle_utils', str(files('bottle_utils').joinpath('locale')),
+        languages=['ja'],
+    )
+    wsgi_app.gettext_apis['ja'].add_fallback(catalog)
+
+This requires a loaded application catalog. The module-level fallback for
+a missing MO has no ``add_fallback()`` method.
+
+To translate a custom validation message, use the request-aware helper
+with the existing error key in a localized route's form definition.
+
+.. code-block:: python
+
+    from bottle_utils.form import Form, RegexValidator, StringField
+    from bottle_utils.i18n import lazy_gettext as _
+
+    class CodeForm(Form):
+        code = StringField(validators=[
+            RegexValidator('[0-9]+', messages={'regex': _('Use digits only')}),
+        ])
+
+Add the following entry to your UTF-8 application catalog
+``locales/ja/LC_MESSAGES/messages.po``. Preserve any named placeholders
+such as ``{len}`` and ``{value}`` in translated templates.
+
+.. code-block:: po
+
+    msgid "Use digits only"
+    msgstr "数字のみ入力してください。"
+
+Compile with GNU gettext and restart the application to reload the MO.
+
+.. code-block:: console
+
+    $ cd locales/ja/LC_MESSAGES
+    $ msgfmt --check -o messages.mo messages.po
+
+To rebuild the bundled catalog from the repository root after editing
+its PO, run the following command. No gettext command-line tools are
+needed to use the installed package.
+
+.. code-block:: console
+
+    $ cd bottle_utils/locale/ja/LC_MESSAGES
+    $ msgfmt --check -o bottle_utils.mo bottle_utils.po
+
 Locale selection
 ----------------
 

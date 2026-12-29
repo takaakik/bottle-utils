@@ -205,6 +205,57 @@ during construction.
    See the `OWASP guide to ReDoS
    <https://community.owasp.org/attacks/Regular_expression_Denial_of_Service_-_ReDoS>`_.
 
+Japanese validation errors
+--------------------------
+
+Save this example as ``signup.py`` after installing ``bottle-utils``. Run
+``python signup.py`` and open ``http://127.0.0.1:8080/ja/``. Submit an
+empty value for ``この項目は必須です。``, or enter ``abc!`` for
+``入力形式が正しくありません。``. A name such as ``taro_1`` passes.
+
+.. code-block:: python
+
+    from importlib.resources import files
+
+    from bottle import Bottle, request, run, template
+    from bottle_utils.form import Form, RegexValidator, Required, StringField
+    from bottle_utils.i18n import I18NPlugin
+
+    class Signup(Form):
+        username = StringField(validators=[
+            Required(), RegexValidator(r'[a-z][a-z0-9_]{2,31}'),
+        ])
+
+    app = Bottle()
+
+    @app.route('/', method=['GET', 'POST'])
+    def signup():
+        message = ''
+        if request.method == 'POST':
+            form = Signup(request.forms.decode())
+            message = 'OK' if form.is_valid() else str(form.username.error)
+        return template("""
+            <meta charset="utf-8">
+            <form method="post">
+              <label>ユーザー名 <input name="username"></label>
+              <button>確認</button>
+            </form>
+            <p>{{message}}</p>
+        """, message=message)
+
+    wsgi_app = I18NPlugin(
+        app, [('ja', '日本語')], 'ja',
+        locale_dir=str(files('bottle_utils').joinpath('locale')),
+        domain='bottle_utils',
+    )
+
+    if __name__ == '__main__':
+        run(app=wsgi_app, host='127.0.0.1', port=8080)
+
+The catalog is opt-in. Without a request translator the standard messages
+remain in English. Read errors during the request so lazy messages use its
+language. See :ref:`form-catalogs` to keep your own translations.
+
 Binding text and files
 ----------------------
 
