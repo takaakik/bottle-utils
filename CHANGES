@@ -72,6 +72,9 @@ URLs, query strings and internationalization
     question marks, number signs and percent signs.
 
 Forms and validation
+  - Decode Bottle FormsDict input before binding when recode_unicode is true.
+    Multipart and explicitly decoded forms pass through. Invalid encodings
+    can raise UnicodeError during construction, including for unused fields.
   - Ship an opt-in Japanese gettext catalog for standard form, field and
     validator errors, including RegexValidator. See the forms and i18n guides.
   - Add RegexValidator for full-string matches with optional flags, compiled

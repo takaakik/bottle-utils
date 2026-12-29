@@ -143,7 +143,7 @@ built-in English messages without a translation plugin.
     @app.post('/')
     @csrf_protect
     def submit():
-        form = SampleForm(request.forms.decode())
+        form = SampleForm(request.forms)
         if not form.is_valid():
             return render(form)
         return template('<p>{{name}} booked {{seats}} seat(s).</p>',
@@ -232,7 +232,7 @@ empty value for ``この項目は必須です。``, or enter ``abc!`` for
     def signup():
         message = ''
         if request.method == 'POST':
-            form = Signup(request.forms.decode())
+            form = Signup(request.forms)
             message = 'OK' if form.is_valid() else str(form.username.error)
         return template("""
             <meta charset="utf-8">
@@ -259,9 +259,28 @@ language. See :ref:`form-catalogs` to keep your own translations.
 Binding text and files
 ----------------------
 
-For UTF-8 input, use ``form = SampleForm(request.forms.decode())``. This
-decodes URL-encoded text and preserves text already decoded by Bottle for
-multipart requests. Forms do not perform this step automatically.
+Pass ``request.forms``, ``request.POST`` or ``request.query`` directly.
+Before looking up field names, the form calls Bottle's ``FormsDict.decode()``
+when ``recode_unicode`` is true. This decodes URL-encoded keys and values
+using the mapping's ``input_encoding`` (UTF-8 by default). The copy keeps
+all values for repeated keys and leaves the original mapping untouched.
+Multipart input and the result of an explicit ``request.forms.decode()``
+have the flag set to false and pass through unchanged. Plain dictionaries
+and ordinary ``MultiDict`` instances also pass through unchanged.
+
+For a known alternative encoding, pass ``request.forms.decode('latin-1')``.
+If decoding fails, construction raises ``UnicodeError`` even for an unused
+key or value. Catch it around construction to return HTTP 400 for malformed
+input. No encoding is guessed and no field error is generated.
+
+A manually created ``FormsDict`` defaults to ``recode_unicode=True``.
+For already decoded text, use a plain dictionary or set
+``data.recode_unicode = False`` before passing it to the form.
+Avoid ``request.params`` with multipart bodies. Bottle combines raw query
+values and decoded form text under a single true flag, which can corrupt
+text or raise a Unicode error. Read ``request.query.decode()`` and
+``request.forms`` separately and select the desired values explicitly.
+
 ``LengthValidator`` counts Python string code points, so a base character
 and a combining mark count as two.
 

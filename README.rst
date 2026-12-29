@@ -75,9 +75,10 @@ Validate a dictionary without a running server or a Bottle request.
     assert not invalid.is_valid()
     assert invalid.seats.error
 
-In a Bottle handler, use ``Booking(request.forms.decode())`` for URL-encoded
-form data. Check ``is_valid()`` before using the full result. Failed forms
-can still contain successfully processed fields.
+In a Bottle handler, use ``Booking(request.forms)`` for URL-encoded or
+multipart text. Forms decode URL-encoded input automatically and accept
+``Booking(request.forms.decode())`` as well. Check ``is_valid()`` before using
+the full result. Failed forms can still contain successfully processed fields.
 
 Development
 -----------
