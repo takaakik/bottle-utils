@@ -41,7 +41,7 @@ How a validation pass works
 ---------------------------
 
 Declare fields on the form class without a ``name`` keyword. Each instance
-gets its own fields. Passing a mapping binds ``data.get(field_name)`` to
+gets its own fields. For single-value fields, a mapping binds ``data.get(field_name)`` to
 both ``field.value`` and ``field.processed_value``. A missing key binds
 ``None``. Constructing the form without data leaves fields unbound for
 initial display. Changing the original mapping does not rebind a field.
@@ -342,11 +342,66 @@ Treat both filename and content as external input. Do not trust a
 sanitized filename to establish file type, uniqueness or permission to
 write a path. Apply application-specific limits and content checks.
 
+Checkbox groups and multiple selections
+---------------------------------------
+
+Use the same name for every checkbox in a group. A multiple select also
+submits one value per selected option.
+
+.. code-block:: html
+
+    <form method="get">
+      <label><input type="checkbox" name="topics" value="art" checked>Art</label>
+      <label><input type="checkbox" name="topics" value="music" checked>Music</label>
+      <select name="cities" multiple>
+        <option selected>東京</option>
+        <option selected>大阪</option>
+      </select>
+      <button>Filter</button>
+    </form>
+
+Bind the submitted query with ``Filters(request.query)``. For POST use
+``Filters(request.forms)``. This example reproduces the initial selections.
+
+.. code-block:: python
+
+    from bottle import MultiDict
+    from bottle_utils.form import Form, MultiValueField, Required
+
+    class Filters(Form):
+        topics = MultiValueField(validators=[Required()])
+        cities = MultiValueField()
+
+    data = MultiDict()
+    data.append('topics', 'art')
+    data.append('topics', 'music')
+    data.append('cities', '東京')
+    data.append('cities', '大阪')
+    filters = Filters(data)
+    assert filters.is_valid()
+    assert filters.processed_data == {
+        'topics': ['art', 'music'], 'cities': ['東京', '大阪'],
+    }
+    single = Filters({'topics': 'art'})
+    assert single.is_valid()
+    assert single.processed_data == {'topics': ['art'], 'cities': []}
+
+``MultiValueField`` copies the list from Bottle's ``getall()`` or a list
+in a plain dictionary. It preserves submission order, duplicates and empty
+strings. A scalar becomes one item. Missing input or ``None`` becomes
+``[]``. The normal ``FormsDict`` decoding rules apply before collection.
+
+Each validator receives the entire list. ``Required()`` rejects ``[]`` and
+accepts ``['']``. ``LengthValidator`` counts items. The field does not
+check the submitted values against the HTML options. To restrict choices,
+write a validator that checks each item against the allowed values and
+raises ``ValidationError`` for an invalid item.
+
 Field behavior
 --------------
 
-* Binding uses ``get()``, so the last submitted value wins for repeated
-  names. Use ``request.forms.decode().getall('tag')`` to retrieve all values.
+* Single-value fields use ``get()``, so the last submitted value wins
+  for repeated names. Use ``MultiValueField`` to collect all values.
 * ``Required()`` checks the parsed value. Numeric zero and ``False`` fail,
   while the string ``'0'`` passes. Optional integer and float fields accept
   missing input as ``None``, but an empty string fails conversion.

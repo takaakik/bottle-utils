@@ -72,6 +72,9 @@ URLs, query strings and internationalization
     question marks, number signs and percent signs.
 
 Forms and validation
+  - Add MultiValueField for repeated checkboxes and multiple selections.
+    It preserves order, duplicates and empty strings in a list. Existing
+    fields still use the last value from Bottle multidicts.
   - Decode Bottle FormsDict input before binding when recode_unicode is true.
     Multipart and explicitly decoded forms pass through. Invalid encodings
     can raise UnicodeError during construction, including for unused fields.

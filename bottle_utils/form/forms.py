@@ -1,9 +1,9 @@
 from collections import OrderedDict
 
-from bottle import FormsDict
+from bottle import FormsDict, MultiDict
 
 from ._messages import _message as _
-from .fields import DormantField, Field, ErrorMixin
+from .fields import DormantField, Field, ErrorMixin, MultiValueField
 from .exceptions import ValidationError
 
 
@@ -50,7 +50,8 @@ class Form(ErrorMixin):
 
         :param data: Mapping read with ``get()``. Omitting it or passing
             ``None`` leaves the fields unbound. An empty mapping binds
-            every field to ``None``. Bottle ``FormsDict`` inputs with
+            single-value fields to ``None``. A ``MultiValueField`` uses ``getall()``
+            on Bottle multidicts and binds missing input as ``[]``. Bottle ``FormsDict`` inputs with
             ``recode_unicode`` enabled are decoded before lookup using
             their ``input_encoding``. Explicitly decoded inputs pass through.
         :raises UnicodeError: If any key or value fails to decode.
@@ -71,7 +72,11 @@ class Form(ErrorMixin):
             field_instance = dormant_field.bind(field_name)
             setattr(self, field_name, field_instance)
             if data is not None:
-                field_instance.bind_value(data.get(field_name))
+                if isinstance(field_instance, MultiValueField) and isinstance(data, MultiDict):
+                    value = data.getall(field_name)
+                else:
+                    value = data.get(field_name)
+                field_instance.bind_value(value)
 
     @property
     def field_errors(self):

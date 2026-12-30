@@ -175,6 +175,33 @@ class Field(Ordered, ErrorMixin):
         raise NotImplementedError()
 
 
+class MultiValueField(Field):
+    """Collect repeated inputs in submission order without converting items.
+
+    Missing input binds as an empty list. A scalar, including an empty
+    string, becomes one item. Validators receive the entire list once.
+    Use a custom validator to check each item or restrict allowed choices.
+    """
+
+    type = 'multiple'
+
+    @staticmethod
+    def _as_list(value):
+        if value is None:
+            return []
+        if isinstance(value, list):
+            return list(value)
+        return [value]
+
+    def bind_value(self, value):
+        """Copy the list so binding never shares Bottle's internal storage."""
+        super().bind_value(self._as_list(value))
+
+    def parse(self, value):
+        """Return a fresh list for validation and processing."""
+        return self._as_list(value)
+
+
 class StringField(Field):
     """Convert input with ``str()``, preserving whitespace and empty text.
 
