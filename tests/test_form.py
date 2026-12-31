@@ -199,6 +199,7 @@ class TestSelectFieldIntegration(object):
             (2, 'second')
         )
         field = mod.SelectField('label', name='alreadybound', choices=choices)
+        assert field.choices is choices
 
         field.bind_value(None)
         assert field.is_valid()
@@ -957,3 +958,211 @@ def test_regex_lazy_translation():
     bottle.request.gettext = translator
     assert str(form.code.error) == 'Format invalide'
     translator.gettext.assert_called_with('Invalid format')
+
+
+class TestValidatorLists:
+
+    @pytest.mark.parametrize('field_type, empty', [
+        (mod.StringField, ''), (mod.MultiValueField, []),
+    ])
+    def test_clear(self, field_type, empty):
+        source = [mod.Required()]
+
+        class Example(mod.Form):
+            item = field_type(validators=source)
+
+        a, b = Example({}), Example({})
+        assert not a.is_valid()
+        assert not b.is_valid()
+        a.item.validators.clear()
+        assert a.is_valid()
+        assert a.processed_data == {'item': empty}
+        assert a.item.error == ''
+        c = Example({})
+        assert [b.is_valid(), c.is_valid()] == [False, False]
+        for form in (b, c):
+            assert form.processed_data == {}
+            assert form.item.error == 'This field is required'
+            form.item.bind_value('ok')
+            assert form.is_valid()
+            assert form.processed_data == {'item': form.item.value}
+            assert form.item.error == ''
+        assert len(source) == 1
+
+    @pytest.mark.parametrize('target', ['parent', 'child', 'other'])
+    def test_remove(self, target):
+        required = mod.Required()
+        source = [required]
+
+        class Parent(mod.Form):
+            item = mod.StringField(validators=source)
+
+        class Child(Parent):
+            pass
+
+        class Other(mod.Form):
+            item = mod.StringField(validators=source)
+
+        forms = dict(parent=Parent({}), child=Child({}), other=Other({}))
+        forms[target].item.validators.remove(required)
+        for key, form in forms.items():
+            assert form.is_valid() == (key == target)
+            assert form.processed_data == ({'item': ''} if key == target else {})
+            assert form.item.error == ('' if key == target else 'This field is required')
+        assert source == [required]
+
+    @pytest.mark.parametrize('source_type', [list, tuple])
+    def test_append(self, source_type):
+        validator = mod.LengthValidator(max_len=3)
+        source = source_type([validator])
+
+        class Pair(mod.Form):
+            first = mod.StringField(validators=source)
+            second = mod.StringField(validators=source)
+
+        form = Pair({})
+        assert isinstance(form.first.validators, list)
+        assert form.first.validators[0] is form.second.validators[0] is validator
+        form.first.validators.append(mod.Required())
+        assert not form.is_valid()
+        assert str(form.first.error) == str(form.first.generic_error)
+        assert str(form.second.error) == ''
+        assert form.processed_data == {'second': ''}
+        assert list(source) == [validator]
+
+    @pytest.mark.parametrize('source', [None, []])
+    def test_empty(self, source):
+        a, b = [mod.StringField(name=name, validators=source) for name in 'ab']
+        assert a.validators is not b.validators
+        assert a.validators is not source
+        a.validators.append(mod.Required())
+        assert not a.is_valid()
+        assert b.is_valid()
+
+    @pytest.mark.parametrize('messages, expected', [
+        ({}, 'last'), ({'required': 'field'}, 'field'),
+    ])
+    def test_custom_order_and_messages(self, messages, expected):
+        calls = []
+
+        class Record(mod.Validator):
+            def validate(self, data):
+                calls.append((self, data))
+
+        class Item(mod.StringField):
+            messages = {'required': 'default'}
+
+        first = Record()
+        last = Record(messages={'required': 'last'})
+        source = [first, mod.Required(), last]
+        a, b = [Item(name=name, validators=source, messages=messages)
+                for name in 'ab']
+        source.clear()
+        assert not a.is_valid()
+        assert a.error == expected
+        assert calls == [(first, '')]
+        b.bind_value('ok')
+        assert b.is_valid()
+        assert calls == [(first, ''), (first, 'ok'), (last, 'ok')]
+
+    def test_date(self):
+        required = mod.Required()
+        source = [required]
+
+        class Example(mod.Form):
+            day = mod.DateField(validators=source)
+
+        for value, valid in [('invalid', False), ('2026-01-01', True)]:
+            form = Example({'day': value})
+            date, extra = form.day.validators
+            assert isinstance(date, mod.DateValidator)
+            assert extra is required
+            assert form.is_valid() is valid
+        assert source == [required]
+
+
+class TestSelectChoices:
+
+    @pytest.mark.parametrize('operation', ['append', 'remove', 'clear', 'replace'])
+    def test_mutation(self, operation):
+        original = [(1, '一'), ('b', '二')]
+        source = original.copy()
+
+        class Example(mod.Form):
+            item = mod.SelectField(choices=source, validators=[mod.Required()])
+
+        adding = operation == 'append'
+        data = {'item': 'new' if adding else '1'}
+        a, b = Example(data), Example(data)
+        assert b.is_valid() is not adding
+        choices = a.item.choices
+        if adding:
+            choices.append(('new', '追加'))
+        elif operation == 'remove':
+            choices.remove(original[0])
+        elif operation == 'clear':
+            choices.clear()
+        else:
+            choices[0] = ('new', '変更')
+
+        c = Example(data)
+        results = [form.is_valid() for form in (a, b, c)]
+        assert results == [adding, not adding, not adding]
+        assert source == original
+        for form in (b, c):
+            assert form.item.choices == original
+            assert form.processed_data == ({} if adding else {'item': '1'})
+            error = 'Invalid value for this field' if adding else ''
+            assert str(form.item.error) == error
+            form.item.bind_value('b')
+            assert form.is_valid()
+            assert form.processed_data == {'item': 'b'}
+            assert form.item.error == ''
+
+    @pytest.mark.parametrize('change_child', [False, True])
+    def test_shared_declarations(self, change_child):
+        source = [('a', 'A')]
+
+        class Parent(mod.Form):
+            first = mod.SelectField(choices=source)
+            second = mod.SelectField(choices=source)
+
+        class Child(Parent):
+            pass
+
+        class Other(mod.Form):
+            first = mod.SelectField(choices=source)
+
+        data = {'first': 'a', 'second': 'a'}
+        parent, child = Parent(data), Child(data)
+        changed, unchanged = (child, parent) if change_child else (parent, child)
+        changed.first.choices.clear()
+        assert not changed.is_valid()
+        assert changed.processed_data == {'second': 'a'}
+        assert unchanged.is_valid()
+        assert unchanged.processed_data == data
+        assert Other(data).is_valid()
+
+    def test_lazy_label(self, bottle_context):
+        from bottle_utils.i18n import lazy_gettext
+
+        label = lazy_gettext('One')
+        pair = (1, label)
+        source = [pair]
+
+        class Example(mod.Form):
+            item = mod.SelectField(choices=source)
+
+        form = Example({'item': 1})
+        source.clear()
+        assert form.is_valid()
+        assert form.processed_data == {'item': '1'}
+        assert form.item.choices[0] is pair
+        assert form.item.choices[0][1] is label
+        assert not Example({'item': 1}).is_valid()
+
+    @pytest.mark.parametrize('source', [None, [], ()])
+    def test_empty(self, source):
+        field = mod.SelectField(name='item', choices=source)
+        assert field.choices == ()
+        assert not field.is_valid()

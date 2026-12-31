@@ -62,8 +62,9 @@ class Field(Ordered, ErrorMixin):
     The optional ``label`` is display text. The initial ``value`` defaults to
     ``None``. A callable supplies its result as the initial value.
     Binding replaces it, including for missing keys. Supply ``validators``
-    as an ordered sequence of validator instances. Their messages override
-    class defaults in order. The field's
+    as an ordered sequence. Each field copies the sequence into its own
+    list at construction. Validator instances can still be shared.
+    Their messages override class defaults in order. The field's
     ``messages`` argument overrides both. Extra keywords go into ``options``.
     """
 
@@ -100,7 +101,7 @@ class Field(Ordered, ErrorMixin):
         self.label = label
 
         #: Field validators
-        self.validators = validators or []
+        self.validators = list(validators or [])
 
         #: Raw value of the field
         self.value = value() if callable(value) else value
@@ -391,6 +392,8 @@ class SelectField(Field):
                  **options):
         #: Iterable of value-label pairs of valid choices
         self.choices = choices or tuple()
+        if isinstance(self.choices, list):
+            self.choices = list(self.choices)
         super(SelectField, self).__init__(label,
                                           validators=validators,
                                           value=value,

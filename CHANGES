@@ -72,6 +72,8 @@ URLs, query strings and internationalization
     question marks, number signs and percent signs.
 
 Forms and validation
+  - Give each field its own validator list. Changes to the original sequence
+    no longer affect existing fields. Validator instances can still be shared.
   - Add MultiValueField for repeated checkboxes and multiple selections.
     It preserves order, duplicates and empty strings in a list. Existing
     fields still use the last value from Bottle multidicts.

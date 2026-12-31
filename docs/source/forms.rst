@@ -80,6 +80,14 @@ translator and use English when no translator is configured. Evaluate
 them while that request is active. Plain custom strings are used as
 supplied. See :doc:`i18n` for lazy translations.
 
+When a form binds a field declaration, the field copies the ordered
+``validators`` sequence (including a tuple) into its own list. Editing
+the original sequence affects only future bindings. Editing a field's
+list affects only that field and does not refresh its message templates.
+The validator objects themselves can be shared across forms. Avoid storing
+per-submission state on a custom validator. Use a reusable sequence because
+a generator is consumed on the first binding.
+
 A validator instance can override its class templates with ``messages``.
 Field construction merges validator templates in order over the field's
 defaults, then applies field-level overrides. Form-level overrides are
