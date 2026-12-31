@@ -54,7 +54,9 @@ class Form(ErrorMixin):
             on Bottle multidicts and binds missing input as ``[]``. Bottle ``FormsDict`` inputs with
             ``recode_unicode`` enabled are decoded before lookup using
             their ``input_encoding``. Explicitly decoded inputs pass through.
-        :raises UnicodeError: If any key or value fails to decode.
+        :raises UnicodeError: If any key or value fails to decode, including
+            unused input. This happens before field validation.
+        :raises LookupError: If decoding requires an unknown encoding.
         :param messages: Overrides for form-level message templates.
         """
         self._has_error = False

@@ -276,14 +276,46 @@ Multipart input and the result of an explicit ``request.forms.decode()``
 have the flag set to false and pass through unchanged. Plain dictionaries
 and ordinary ``MultiDict`` instances also pass through unchanged.
 
-For a known alternative encoding, pass ``request.forms.decode('latin-1')``.
-If decoding fails, construction raises ``UnicodeError`` even for an unused
-key or value. Catch it around construction to return HTTP 400 for malformed
-input. No encoding is guessed and no field error is generated.
+For example, these two handlers accept the same valid form text. The
+second explicitly decodes the input. The form skips a second conversion.
+
+.. code-block:: python
+
+    from bottle import Bottle, request
+    from bottle_utils.form import Form, StringField
+
+    app = Bottle()
+
+    class SampleForm(Form):
+        title = StringField()
+
+    @app.post('/auto')
+    def automatic():
+        form = SampleForm(request.forms)
+        return dict(valid=form.is_valid(), title=form.title.value)
+
+    @app.post('/explicit')
+    def explicit():
+        form = SampleForm(request.forms.decode())
+        return dict(valid=form.is_valid(), title=form.title.value)
+
+Decoding a raw mapping runs once per form construction. To share the result
+among several forms, decode once and pass the copy to each form.
+``MultiValueField`` collects all values for its key in order after decoding.
+Ordinary fields take the last value. File uploads keep their identity and
+decoding does not read or close their streams.
+
+For URL-encoded bodies, do not rely on a charset in the HTTP header to
+change ``input_encoding``. For a known alternative encoding, pass
+``request.forms.decode('latin-1')``. An unknown encoding can raise
+``LookupError``. Check the encoding configuration in that case.
 
 A manually created ``FormsDict`` defaults to ``recode_unicode=True``.
 For already decoded text, use a plain dictionary or set
 ``data.recode_unicode = False`` before passing it to the form.
+Otherwise already decoded text can raise ``UnicodeEncodeError`` or change
+silently (for example, ``'Ã©'`` can become ``'é'``). No encoding is guessed.
+
 Avoid ``request.params`` with multipart bodies. Bottle combines raw query
 values and decoded form text under a single true flag, which can corrupt
 text or raise a Unicode error. Read ``request.query.decode()`` and
@@ -291,6 +323,59 @@ text or raise a Unicode error. Read ``request.query.decode()`` and
 
 ``LengthValidator`` counts Python string code points, so a base character
 and a combining mark count as two.
+
+Handling malformed input
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+When a form decodes a raw mapping, any invalid key or value raises
+``UnicodeError`` during construction, even for unused keys and earlier
+values of a repeated key. No field error is generated. Parsing a field
+and running validators happen later, during ``is_valid()``.
+
+The application decides how to respond. For a UTF-8 endpoint, limit the
+HTTP 400 conversion to reading and decoding request data. Bottle parses
+multipart headers and text when the application first reads form data,
+which can fail before a form exists. This example accepts both URL-encoded
+and multipart submissions and leaves existing HTTP errors intact.
+
+.. code-block:: python
+
+    from bottle import Bottle, abort, request
+    from bottle_utils.form import Form, Required, StringField
+
+    app = Bottle()
+
+    class SampleForm(Form):
+        title = StringField(validators=[Required()])
+
+    @app.post('/')
+    def submit():
+        try:
+            data = request.POST
+            if data.recode_unicode:
+                data = data.decode()
+        except UnicodeDecodeError:
+            abort(400, 'Invalid form encoding')
+
+        form = SampleForm(data)
+        return dict(valid=form.is_valid(), data=form.processed_data)
+
+This catches byte decoding failures at that boundary only. It leaves
+encoding configuration errors, ``UnicodeEncodeError`` and exceptions in
+application code visible. Bottle can also reject malformed multipart
+structure with its own HTTP 400.
+
+With ``@csrf_protect``, a missing or invalid cookie can trigger HTTP 403
+before parsing. With a valid cookie, the decorator reads ``request.forms``
+before calling the handler. A missing or mismatched form token then
+triggers HTTP 403 before the handler decodes URL-encoded fields. Multipart
+parsing can fail during that earlier read, outside the handler's
+``try`` block. If needed, handle input decoding failures at the first
+read in the application, keeping CSRF checks in place. Do not catch
+Unicode errors around the entire protected handler.
+
+File uploads
+~~~~~~~~~~~~
 
 Use ``enctype="multipart/form-data"`` for uploads. Bottle provides three
 views of the submitted data:

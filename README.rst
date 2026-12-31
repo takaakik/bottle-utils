@@ -79,6 +79,9 @@ In a Bottle handler, use ``Booking(request.forms)`` for URL-encoded or
 multipart text. Forms decode URL-encoded input automatically and accept
 ``Booking(request.forms.decode())`` as well. Check ``is_valid()`` before using
 the full result. Failed forms can still contain successfully processed fields.
+Malformed input can fail before validation. See the
+`form binding guide <docs/source/forms.rst#binding-text-and-files>`_ for HTTP
+400 handling and multipart limits.
 
 Development
 -----------
