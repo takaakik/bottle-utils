@@ -179,8 +179,9 @@ class Field(Ordered, ErrorMixin):
 class MultiValueField(Field):
     """Collect repeated inputs in submission order without converting items.
 
-    Missing input binds as an empty list. A scalar, including an empty
-    string, becomes one item. Validators receive the entire list once.
+    Missing input and ``None`` bind as an empty list. Binding and parsing
+    each copy the outer list, retaining its items. Any other input, including
+    an empty string, becomes one item. Each validator receives the whole list.
     Use a custom validator to check each item or restrict allowed choices.
     """
 

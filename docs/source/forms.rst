@@ -481,14 +481,47 @@ Bind the submitted query with ``Filters(request.query)``. For POST use
 
 ``MultiValueField`` copies the list from Bottle's ``getall()`` or a list
 in a plain dictionary. It preserves submission order, duplicates and empty
-strings. A scalar becomes one item. Missing input or ``None`` becomes
-``[]``. The normal ``FormsDict`` decoding rules apply before collection.
+strings. The normal ``FormsDict`` decoding rules apply before collection.
+In a plain dictionary, supply a list for several values. A missing key or
+``None`` binds as ``[]``. Other non-list values, including a tuple, bind as
+one item. An unchecked group sends no values, but a hidden input with the
+same name and an empty value contributes ``''``.
 
-Each validator receives the entire list. ``Required()`` rejects ``[]`` and
-accepts ``['']``. ``LengthValidator`` counts items. The field does not
-check the submitted values against the HTML options. To restrict choices,
-write a validator that checks each item against the allowed values and
-raises ``ValidationError`` for an invalid item.
+Binding and parsing each make a shallow list copy. Items such as nested
+lists are still shared. For initial display, use ``value=list`` to create
+a fresh empty list per form. A preprocessor receives the field's own
+``value`` before parsing. Return a new list if you transform it. In-place
+edits change the input used on the next validation pass.
+
+Each validator sees the whole parsed list once per pass unless an earlier
+step fails. ``Required()`` rejects ``[]`` but accepts ``['']`` and ``[0]``.
+``LengthValidator`` counts items, including duplicates, and skips empty
+lists. Combine it with ``Required()`` for a positive minimum. Override
+``min_len`` and ``max_len`` messages if the translation refers to characters.
+
+Clients can submit values missing from the HTML options. To restrict
+choices, check each item against the allowed values on the server.
+
+.. code-block:: python
+
+    from bottle_utils.form import Form, MultiValueField, Required, ValidationError, Validator
+
+    class AllowedTopics(Validator):
+        messages = {'topic': 'Choose art or music.'}
+
+        def validate(self, values):
+            if any(item not in ('art', 'music') for item in values):
+                raise ValidationError('topic')
+
+    class Topics(Form):
+        topics = MultiValueField(validators=[Required(), AllowedTopics()])
+
+    selected = Topics({'topics': ['music', 'art', 'music']})
+    assert selected.is_valid()
+    assert selected.processed_data['topics'] == ['music', 'art', 'music']
+    rejected = Topics({'topics': ['art', 'unknown']})
+    assert not rejected.is_valid()
+    assert rejected.topics.error == 'Choose art or music.'
 
 Field behavior
 --------------

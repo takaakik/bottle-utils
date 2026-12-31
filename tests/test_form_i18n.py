@@ -28,6 +28,7 @@ def japanese():
 @pytest.mark.parametrize('field, value, expected', [
     (form.IntegerField(), 'x', 'この項目の入力内容が正しくありません。'),
     (form.StringField(validators=[form.Required()]), '', 'この項目は必須です。'),
+    (form.MultiValueField(validators=[form.Required()]), [], 'この項目は必須です。'),
     (form.StringField(validators=[form.Required(messages={'required': '{value}'})]),
      '', '（空欄）'),
     (form.DateField(), '未定', '「未定」は有効な日付ではありません。'),
