@@ -378,6 +378,10 @@ class BooleanField(Field):
 class SelectField(Field):
     """Supply ``choices`` as a sequence of (key, label) pairs.
 
+    Each field takes a shallow copy of a nonempty list, keeping the
+    original pairs and labels. Tuples are retained. Empty lists and
+    ``None`` give an empty tuple.
+
     Keys are compared as strings. With no choices every input fails.
     An empty string needs a matching key. A ``None`` key matches both
     missing input and the literal string ``'None'``. Use an empty string

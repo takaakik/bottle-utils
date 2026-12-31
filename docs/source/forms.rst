@@ -418,6 +418,12 @@ Field behavior
   submitted values. A submitted ``'1'`` matching key ``1`` remains a string.
   Use an empty string for a required placeholder. A key of ``None`` can
   also match the nonempty string ``'None'``.
+  Each field copies a nonempty list of choices into a plain list at
+  construction, including when the input is a list subclass. Editing the
+  original list affects future bindings only. Pairs and labels are shared,
+  so lazy labels stay unevaluated until used. Empty lists and ``None``
+  yield an empty tuple. Tuples and other truthy non-list iterables are
+  retained, so a mutable custom sequence or iterator can still be shared.
 * ``form.field_errors`` and ``form.field_messages`` expose message definitions
   for all fields. Read ``field.error`` and ``form.error`` after validation
   for the current field and form-level messages.

@@ -72,6 +72,8 @@ URLs, query strings and internationalization
     question marks, number signs and percent signs.
 
 Forms and validation
+  - SelectField now shallow-copies nonempty choice lists into plain lists.
+    Editing the source list no longer changes existing fields.
   - Give each field its own validator list. Changes to the original sequence
     no longer affect existing fields. Validator instances can still be shared.
   - Add MultiValueField for repeated checkboxes and multiple selections.
