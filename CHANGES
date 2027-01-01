@@ -72,6 +72,12 @@ URLs, query strings and internationalization
     question marks, number signs and percent signs.
 
 Forms and validation
+  - IntegerField and FloatField now parse an empty string as None, just
+    like missing input. Optional fields can now succeed with None. Check
+    custom validators, postprocessors and storage code for None handling.
+    Required() now reports 'required' instead of 'generic' for empty text.
+    Update message overrides accordingly. Whitespace alone still fails
+    conversion, and Required() still rejects numeric zero.
   - SelectField now shallow-copies nonempty choice lists into plain lists.
     Editing the source list no longer changes existing fields.
   - Give each field its own validator list. Changes to the original sequence

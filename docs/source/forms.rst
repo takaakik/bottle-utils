@@ -529,8 +529,18 @@ Field behavior
 * Single-value fields use ``get()``, so the last submitted value wins
   for repeated names. Use ``MultiValueField`` to collect all values.
 * ``Required()`` checks the parsed value. Numeric zero and ``False`` fail,
-  while the string ``'0'`` passes. Optional integer and float fields accept
-  missing input as ``None``, but an empty string fails conversion.
+  while the string ``'0'`` passes in a text field.
+* ``IntegerField`` and ``FloatField`` convert missing input, ``None`` and
+  the empty string ``''`` to ``None``. An empty submission keeps ``''`` in
+  ``field.value``. Validators receive ``None``, and so does the postprocessor
+  if validation succeeds. By default the result includes the key with
+  value ``None``. Whitespace alone and malformed numbers still fail with
+  ``generic``. Both ``'0'`` and ``False`` convert to numeric zero.
+  ``Required()`` rejects zero and ``None``.
+  Earlier versions rejected ``''`` during conversion. For required fields,
+  customize ``required`` instead of ``generic`` for this case. For optional
+  fields, check that custom validators, postprocessors and storage code
+  accept ``None``.
 * ``DateField`` validates the date and keeps the original string.
 * ``SelectField`` compares the string representations of choice keys and
   submitted values. A submitted ``'1'`` matching key ``1`` remains a string.

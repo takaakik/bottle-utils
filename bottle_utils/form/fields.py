@@ -281,18 +281,18 @@ class FileField(Field):
 
 
 class IntegerField(Field):
-    """Convert with ``int()``. Missing input stays ``None``.
+    """Convert with ``int()``. Missing input, ``None`` and ``''`` yield ``None``.
 
-    Empty text and invalid integers fail conversion. Use ``Required()``
-    only if zero should also fail.
+    Whitespace alone fails conversion. Zero remains an integer.
+    ``Required()`` rejects both ``None`` and zero.
 
     :HTML input type: ``text``
     """
 
     def parse(self, value):
         """Return an integer or ``None``. Raise ``ValueError`` if conversion fails."""
-        if value is None:
-            return value
+        if value is None or (isinstance(value, str) and value == ''):
+            return None
 
         try:
             return int(value)
@@ -301,18 +301,19 @@ class IntegerField(Field):
 
 
 class FloatField(Field):
-    """Convert with ``float()``. Missing input stays ``None``.
+    """Convert with ``float()``. Missing input, ``None`` and ``''`` yield ``None``.
 
-    Empty text fails conversion. NaN and infinities are accepted by the
-    parser. Use appropriate validators to restrict the result.
+    Whitespace alone fails conversion. Zero remains a float.
+    ``Required()`` rejects both ``None`` and zero. The parser accepts NaN
+    and infinities. Use appropriate validators to restrict the result.
 
     :HTML input type: ``text``
     """
 
     def parse(self, value):
         """Return a float or ``None``. Raise ``ValueError`` if conversion fails."""
-        if value is None:
-            return value
+        if value is None or (isinstance(value, str) and value == ''):
+            return None
 
         try:
             return float(value)

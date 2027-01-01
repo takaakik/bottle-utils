@@ -11,6 +11,7 @@ Licensed under BSD license. See ``LICENSE`` file in the source directory.
 """
 
 import gettext
+import math
 import re
 from decimal import Decimal
 from unittest import mock
@@ -850,8 +851,152 @@ def test_optional_number_missing_and_blank(field):
     assert missing.is_valid()
     assert missing.processed_data == {'amount': None}
     blank = NumberForm({'amount': ''})
-    assert not blank.is_valid()
-    assert blank.processed_data == {}
+    assert blank.is_valid()
+    assert blank.amount.value == ''
+    assert blank.amount.processed_value is None
+    assert blank.processed_data == {'amount': None}
+
+
+class NumericText(str):
+    pass
+
+
+@pytest.mark.parametrize('field, number', [(mod.IntegerField, int), (mod.FloatField, float)])
+@pytest.mark.parametrize('data, expected, error', [
+    ({}, None, 'required'),
+    ({'x': None}, None, 'required'),
+    ({'x': ''}, None, 'required'),
+    ({'x': NumericText('')}, None, 'required'),
+    ({'x': ' '}, ' ', 'generic'),
+    ({'x': '\t'}, '\t', 'generic'),
+    ({'x': '\n'}, '\n', 'generic'),
+    ({'x': '\u3000'}, '\u3000', 'generic'),
+    ({'x': 'abc'}, 'abc', 'generic'),
+    ({'x': b''}, b'', 'generic'),
+    ({'x': b'12'}, 12, None),
+    ({'x': 0}, 0, 'required'),
+    ({'x': '0'}, 0, 'required'),
+    ({'x': False}, 0, 'required'),
+    ({'x': True}, 1, None),
+    ({'x': 42}, 42, None),
+    ({'x': NumericText(' -3 ')}, -3, None),
+])
+def test_number_boundaries(field, number, data, expected, error):
+    class OptionalNumber(mod.Form):
+        x = field()
+
+    class RequiredNumber(mod.Form):
+        x = field(validators=[mod.Required()])
+
+    if type(expected) is int:
+        expected = number(expected)
+    optional_error = 'generic' if error == 'generic' else None
+    for form, key in [(OptionalNumber(data), optional_error), (RequiredNumber(data), error)]:
+        assert form.is_valid() is (key is None)
+        assert form.x.value is data.get('x')
+        assert type(form.x.processed_value) is type(expected)
+        assert form.x.processed_value == expected
+        assert (form.x._error.message if form.x._error else None) == key
+        assert str(form.x.error) == {
+            None: '', 'generic': 'Invalid value for this field',
+            'required': 'This field is required',
+        }[key]
+        assert form.processed_data == ({} if key else {'x': expected})
+
+
+@pytest.mark.parametrize('raw, expected', [
+    ('-1.5', -1.5), ('Infinity', float('inf')), ('-Infinity', float('-inf')),
+    ('NaN', float('nan')),
+])
+def test_float_required_nonzero(raw, expected):
+    class Numbers(mod.Form):
+        optional = mod.FloatField()
+        required = mod.FloatField(validators=[mod.Required()])
+
+    form = Numbers({'optional': raw, 'required': raw})
+    assert form.is_valid()
+    assert set(form.processed_data) == {'optional', 'required'}
+    for name, field in form.fields.items():
+        assert field.value == raw
+        assert field.error == ''
+        assert type(field.processed_value) is float
+        assert field.processed_value is form.processed_data[name]
+        if math.isnan(expected):
+            assert math.isnan(field.processed_value)
+        else:
+            assert field.processed_value == expected
+
+
+@pytest.mark.parametrize('field', [mod.IntegerField, mod.FloatField])
+def test_blank_number_pipeline(field):
+    events = []
+
+    class Record(mod.Validator):
+        def validate(self, value):
+            events.append(('validator', value))
+
+    class Order(mod.Form):
+        amount = field(validators=[mod.InRangeValidator(1, 100), Record()])
+
+        def preprocess_amount(self, value):
+            events.append(('pre', value))
+            return value
+
+        def postprocess_amount(self, value):
+            events.append(('post', value))
+            return value
+
+        def validate(self):
+            events.append(('form', self.processed_data['amount']))
+
+    form = Order({'amount': ''})
+    assert form.is_valid()
+    assert events == [('pre', ''), ('validator', None), ('post', None), ('form', None)]
+    assert form.processed_data == {'amount': None}
+
+
+@pytest.mark.usefixtures('bottle_context')
+@pytest.mark.parametrize('encoding', ['application/x-www-form-urlencoded', 'multipart/form-data'])
+@pytest.mark.parametrize('field', [mod.IntegerField, mod.FloatField])
+def test_number_submission(field, encoding):
+    class Numbers(mod.Form):
+        optional = field()
+        required = field(validators=[mod.Required()],
+                         messages={'generic': 'Invalid', 'required': 'Missing'})
+        invalid = field(messages={'generic': 'Invalid'})
+        zero = field()
+        valid = field(validators=[mod.Required()])
+
+    app = bottle.Bottle()
+
+    @app.get('/')
+    def show():
+        return f"""
+        <form method="post" enctype="{encoding}">
+          <input type="number" name="optional">
+          <input type="number" name="required">
+          <input type="text" name="invalid" value="abc">
+          <input type="number" name="zero" value="0">
+          <input type="number" name="valid" value="-12">
+        </form>
+        """
+
+    @app.post('/')
+    def submit():
+        assert bottle.request.content_type.startswith(encoding)
+        form = Numbers(bottle.request.forms)
+        assert not form.is_valid()
+        assert form.optional.value == form.required.value == ''
+        assert form.invalid.value == form.invalid.processed_value == 'abc'
+        return dict(data=form.processed_data, errors={
+            name: str(item.error) for name, item in form.fields.items() if item.error
+        })
+
+    result = webtest.TestApp(app).get('/').form.submit(status=200)
+    assert result.json == {
+        'data': {'optional': None, 'zero': 0, 'valid': -12},
+        'errors': {'required': 'Missing', 'invalid': 'Invalid'},
+    }
 
 
 def test_required_after_parsing():
