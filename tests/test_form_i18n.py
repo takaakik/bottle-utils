@@ -140,3 +140,23 @@ def test_application_catalog_takes_priority():
     assert str(data.code.error) == '数字のみ入力してください。'
     assert str(data.name.error) == '名前を入力してください。'
     assert str(data.city.error) == 'この項目は必須です。'
+
+
+@pytest.mark.parametrize('field', [form.IntegerField, form.FloatField])
+def test_number_error_rebinding(field, japanese):
+    class Order(form.Form):
+        amount = field(validators=[form.Required()])
+        custom = field(validators=[form.Required()],
+                       messages={'required': 'Missing: {value}', 'generic': 'Bad: {value}'})
+
+    order = Order({})
+    for raw, standard, custom in [
+        ('', 'この項目は必須です。', 'Missing: （空欄）'),
+        ('abc', 'この項目の入力内容が正しくありません。', 'Bad: abc'),
+        ('2', '', ''),
+    ]:
+        order.amount.bind_value(raw)
+        order.custom.bind_value(raw)
+        assert order.is_valid() is (not standard)
+        assert str(order.amount.error) == standard
+        assert str(order.custom.error) == custom

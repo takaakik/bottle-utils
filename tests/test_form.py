@@ -999,6 +999,131 @@ def test_number_submission(field, encoding):
     }
 
 
+@pytest.mark.parametrize('field, number', [(mod.IntegerField, int), (mod.FloatField, float)])
+@pytest.mark.parametrize('required', [False, True])
+def test_number_revalidation(field, number, required):
+    class Order(mod.Form):
+        amount = field(validators=[mod.Required()] if required else [])
+        name = mod.StringField()
+
+    form = Order({'name': 'Ada'})
+    results = form.processed_data
+    blank_error = 'This field is required' if required else ''
+    for raw, parsed, error in [
+        ('', None, blank_error),
+        ('2', number(2), ''),
+        ('', None, blank_error),
+        ('bad', 'bad', 'Invalid value for this field'),
+        ('3', number(3), ''),
+        ('bad', 'bad', 'Invalid value for this field'),
+        ('', None, blank_error),
+        ('4', number(4), ''),
+    ]:
+        form.amount.bind_value(raw)
+        assert form.amount.error == ''
+        expected = {'name': 'Ada'}
+        if not error:
+            expected['amount'] = parsed
+        for _ in range(2):
+            assert form.is_valid() is (not error)
+            assert form.amount.value == raw
+            assert type(form.amount.processed_value) is type(parsed)
+            assert form.amount.processed_value == parsed
+            assert str(form.amount.error) == error
+            assert form.error == ''
+            assert form.processed_data is results
+            assert results == expected
+
+
+@pytest.mark.parametrize('field', [mod.IntegerField, mod.FloatField])
+def test_number_processor_recovery(field):
+    events = []
+
+    class Order(mod.Form):
+        amount = field(messages={'pre': 'Bad input', 'post': 'Bad result'})
+
+        def preprocess_amount(self, value):
+            events.append(('pre', value))
+            if value == 'reject':
+                raise mod.ValidationError('pre')
+            if value == 'skip':
+                return None
+            return '2' if value == '' else value
+
+        def postprocess_amount(self, value):
+            events.append(('post', value))
+            if value == -1:
+                raise mod.ValidationError('post')
+            return 0 if value is None else value + 1
+
+        def validate(self):
+            events.append(('form', self.processed_data['amount']))
+
+    form = Order({})
+    for raw, error, expected, stages in [
+        ('reject', 'Bad input', {}, []),
+        ('', '', {'amount': 3}, [('post', 2), ('form', 3)]),
+        ('-1', 'Bad result', {}, [('post', -1)]),
+        ('skip', '', {'amount': 0}, [('post', None), ('form', 0)]),
+    ]:
+        form.amount.bind_value(raw)
+        for _ in range(2):
+            events.clear()
+            assert form.is_valid() is (not error)
+            assert events == [('pre', raw)] + stages
+            assert form.amount.value == raw
+            assert form.amount.error == error
+            assert form.processed_data == expected
+
+
+@pytest.mark.parametrize('stage', ['validator', 'postprocessor'])
+def test_blank_number_custom_type_error(stage):
+    callback = mock.Mock(messages={}, side_effect=lambda value: value + 1)
+
+    class Order(mod.Form):
+        amount = mod.IntegerField(validators=[callback] if stage == 'validator' else [])
+
+        def postprocess_amount(self, value):
+            return callback(value) if stage == 'postprocessor' else value
+
+    form = Order({'amount': ''})
+    with pytest.raises(TypeError):
+        form.is_valid()
+    callback.assert_called_once_with(None)
+    form.amount.bind_value('2')
+    assert form.is_valid()
+    assert form.processed_data == {'amount': 2 if stage == 'validator' else 3}
+
+
+@pytest.mark.usefixtures('bottle_context')
+def test_required_repeated_number_submission():
+    class Order(mod.Form):
+        accepted = mod.BooleanField(default=True, validators=[mod.Required()])
+        amount = mod.IntegerField()
+        quantity = mod.FloatField(validators=[mod.Required()])
+        tags = mod.MultiValueField(validators=[mod.Required()])
+
+    app = bottle.Bottle()
+
+    @app.post('/')
+    def submit():
+        form = Order(bottle.request.forms)
+        assert not form.accepted.checked
+        assert not form.is_valid()
+        return dict(data=form.processed_data, errors={
+            name: str(item.error) for name, item in form.fields.items() if item.error
+        })
+
+    response = webtest.TestApp(app).post('/', [
+        ('amount', '5'), ('amount', ''), ('quantity', '1'), ('quantity', ''),
+        ('tags', '0'), ('tags', ''),
+    ])
+    assert response.json == {
+        'data': {'amount': None, 'tags': ['0', '']},
+        'errors': {'accepted': 'This field is required', 'quantity': 'This field is required'},
+    }
+
+
 def test_required_after_parsing():
     class InputForm(mod.Form):
         text = mod.StringField(validators=[mod.Required()])
