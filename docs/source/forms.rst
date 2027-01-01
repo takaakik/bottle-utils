@@ -45,6 +45,12 @@ gets its own fields. For single-value fields, a mapping binds ``data.get(field_n
 both ``field.value`` and ``field.processed_value``. A missing key binds
 ``None``. Constructing the form without data leaves fields unbound for
 initial display. Changing the original mapping does not rebind a field.
+Field construction evaluates a callable ``value`` once.
+Binding replaces the initial value even when the key is missing.
+For a checkbox, ``BooleanField(default=True)`` sets the initial checked
+state only. A missing checkbox on submission binds as unchecked.
+Use the request method to decide when to validate. An unbound form
+can pass validation using its initial values.
 
 Each ``form.is_valid()`` clears previous errors, empties the same
 ``processed_data`` dictionary and resets working values from raw input.
@@ -55,6 +61,14 @@ For each field in declaration order, the form:
 3. Runs validators in order against the parsed value.
 4. Calls ``postprocess_<name>`` if present.
 5. Stores the successful result in ``processed_data`` under the field name.
+
+For example, a numeric preprocessor sees ``''`` for an empty text input
+and ``None`` for a missing key. If it returns either value, the parser
+passes ``None`` to the validators. A successful postprocessor can replace
+that ``None`` with an application-specific result. Each new validation
+pass starts from the raw input again. Handle ``None`` explicitly in
+custom code where appropriate. An unexpected ``TypeError`` in a validator
+or processor propagates to the caller.
 
 A conversion ``ValueError`` becomes a field error with key ``generic``.
 A ``ValidationError`` from a processor or validator stops that field.
@@ -529,7 +543,8 @@ Field behavior
 * Single-value fields use ``get()``, so the last submitted value wins
   for repeated names. Use ``MultiValueField`` to collect all values.
 * ``Required()`` checks the parsed value. Numeric zero and ``False`` fail,
-  while the string ``'0'`` passes in a text field.
+  while the string ``'0'`` passes in a text field. The same submitted
+  ``'0'`` fails in a numeric field because parsing converts it to zero.
 * ``IntegerField`` and ``FloatField`` convert missing input, ``None`` and
   the empty string ``''`` to ``None``. An empty submission keeps ``''`` in
   ``field.value``. Validators receive ``None``, and so does the postprocessor
