@@ -83,6 +83,26 @@ Malformed input can fail before validation. See the
 `form binding guide <docs/source/forms.rst#binding-text-and-files>`_ for HTTP
 400 handling and multipart limits.
 
+Use ``MultiValueField`` to collect all values submitted under the same name:
+
+.. code-block:: python
+
+    from bottle import MultiDict
+    from bottle_utils.form import Form, MultiValueField, Required
+
+    class Preferences(Form):
+        topics = MultiValueField(validators=[Required()])
+
+    data = MultiDict()
+    data.append('topics', 'art')
+    data.append('topics', 'music')
+    preferences = Preferences(data)
+    assert preferences.is_valid()
+    assert preferences.processed_data == {'topics': ['art', 'music']}
+
+See the `checkbox and multiple-select examples
+<docs/source/forms.rst#checkbox-groups-and-multiple-selections>`_ for validation details.
+
 Development
 -----------
 
